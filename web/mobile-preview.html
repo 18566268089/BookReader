@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="bookreader-mobile-preview" content="1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>拾页 · 移动端调试</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./mobile-preview.css">
+  <script type="module" src="./mobile-preview.mjs"></script>
+</head>
+<body>
+  <header class="preview-toolbar">
+    <div class="preview-brand"><img src="./icon.svg" alt=""><div>移动端调试<small>拾页 BOOKREADER</small></div></div>
+    <div class="preview-controls">
+      <label for="device-size">屏幕</label>
+      <select id="device-size">
+        <option value="390x844">标准屏 390 × 844</option>
+        <option value="360x800">小屏 360 × 800</option>
+        <option value="412x915">大屏 412 × 915</option>
+      </select>
+      <button id="rotate" type="button" title="切换横屏与竖屏" aria-pressed="false">旋转</button>
+      <button id="reload" type="button" title="重新加载手机中的阅读器">刷新</button>
+    </div>
+  </header>
+  <main class="preview-stage" id="preview-stage">
+    <div class="device-space" id="device-space">
+      <div class="device-shell" id="device-shell">
+        <iframe id="reader-frame" title="手机阅读器预览" src="./index.html" allow="fullscreen" allowfullscreen></iframe>
+      </div>
+    </div>
+  </main>
+  <footer class="preview-footer"><output id="device-info" aria-live="polite">390 × 844</output><span>与桌面版共用书库 · 手机布局预览</span></footer>
+</body>
+</html>

@@ -1,0 +1,91 @@
+import '../web/app.mjs';
+import {storage} from '../web/storage.mjs';
+import {parseCatalog,parseChapter,getChapter,getCatalog} from '../web/scraper.mjs';
+import {readEpub,writeEpub} from '../web/epub.mjs';
+import {parseSourcePage} from '../web/book-sources.mjs';
+const report=document.querySelector('#report'),results=[];
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const assert=(condition,message='Assertion failed')=>{if(!condition)throw new Error(message);};
+async function until(fn,timeout=6000){let elapsed=0;while(elapsed<timeout){if(await fn())return;await wait(50);elapsed+=50;}throw new Error('Timed out: '+fn);}
+const click=s=>{const el=document.querySelector(s);assert(el,'Missing '+s);el.click();};
+const ready=s=>until(()=>document.querySelector(s));
+async function test(name,fn){await fn();results.push('PASS '+name);report.textContent=results.join('\n');}
+const catalogHtml='<html><head><meta property="og:novel:book_name" content="测试小说"><meta property="og:novel:author" content="测试作者"></head><body><h1>测试小说</h1><div id="list"><a href="/book/3.html">第三章 星光</a><a href="/book/1.html">第一章 风起</a><a href="/book/2.html">第二章 河流</a><a href="/book/3.html">第三章 星光</a><a href="javascript:alert(1)">第四章 恶意</a><a href="https://evil.invalid/x">第五章 外站</a></div></body></html>';
+const chapterHtml='<html><body><h1>第一章 风起</h1><div id="chaptercontent">风从河边吹来，树影摇晃。她推开门，把这一天的故事写在纸上。<br><br>河岸边的路很长，远处的灯还亮着。<script>window.chapterExecuted=true</script><div class="ads">恶意广告</div><br>请收藏本站，记住最新网址。</div><a href="1_2.html">下一页</a><a href="2.html">下一章</a></body></html>';
+try{
+  await ready('.book-card');
+  await test('Sudugu chapter pagination retains a short terminal page without accepting a short first page',async()=>{
+    const url='https://www.sudugu.cc/220/212994.html';
+    const story='这是用于验证分页的原创测试正文。人物沿着长街走来，看见灯火映在水面，停下脚步细看。'.repeat(5);
+    const page=(number,text,next)=>`<title>第137章 测试（${number} / 4）</title><h1>第137章 测试（${number} / 4）</h1><div class="con">${text}</div>${next?`<a href="${next}">下一页</a>`:''}`;
+    const pages=[page(1,story,'212994_2.html'),page(2,story,'212994_3.html'),page(3,story,'212994_4.html'),page(4,'拜谢。<br>(本章完)')];
+    let count=0;
+    const chapter=await getChapter(async request=>({url:request,html:pages[count++]}),{title:'第137章 测试',url});
+    assert(count===4);assert(chapter.text.endsWith('(本章完)'));
+    let rejected=false;try{parseChapter(pages[3],url.replace('.html','_4.html'));}catch{rejected=true;}assert(rejected,'Short tail cannot be treated as a complete standalone chapter');
+  });
+  await test('source parser discovers a separate search entry before removing navigation',()=>{
+    const source={id:'test',name:'test',url:'https://books.example/',selectors:{}};
+    const parsed=parseSourcePage('<nav><a href="/search">搜索小说</a></nav><h1>小说网站</h1>',source.url,source,'凡人修仙传');
+    assert(parsed.searchPageUrl==='https://books.example/search');assert(parsed.results.length===0);
+  });
+  await test('a direct book-detail redirect remains a search result despite its self link',()=>{
+    const source={id:'sudu',name:'速读谷',url:'https://www.sudugu.cc/',selectors:{}};
+    const html='<h1><em>万字</em><a href="/191/#dir">凡人修仙传</a></h1><p>作者：忘语</p><div id="dir"><a href="/191/1.html">第1章 山边小村</a><a href="/191/2.html">第2章 青牛镇</a></div>';
+    const parsed=parseSourcePage(html,'https://www.sudugu.cc/191/',source,'凡人修仙传');
+    assert(parsed.results.length===1);assert(parsed.results[0].url==='https://www.sudugu.cc/191/');assert(parsed.results[0].title==='凡人修仙传');
+  });
+  if(location.search.includes('reopen')){
+    await test('books, notes and settings survive process restart',async()=>{const books=await storage.all();assert(books.length===3,'Expected 3 persisted books, got '+books.length);assert(books.some(b=>b.notes.some(n=>n.text==='界面测试笔记')));assert((await storage.get('settings')).fontSize===26);assert((await storage.get('draft')).completed.length===2);});
+    await test('mobile bookshelf fits viewport',async()=>{assert(document.documentElement.scrollWidth<=window.innerWidth,'Horizontal overflow');});
+    await test('mobile reader controls fit viewport',async()=>{click('[data-action="read"]');await ready('.reader-text');assert(document.documentElement.scrollWidth<=window.innerWidth);assert(document.querySelector('.reader-foot').getBoundingClientRect().bottom<=window.innerHeight+1);click('[data-action="exit-reader"]');await ready('.book-card');});
+  }else{
+    await test('first launch creates original sample bookshelf',async()=>assert(document.querySelectorAll('.book-card').length===1));
+    await test('reading, bookmarks, notes and reading preferences',async()=>{
+      click('[data-action="read"]');await ready('.reader-text');document.querySelector('#reader-scroll').scrollTop=160;await wait(400);click('[data-action="add-mark"]');await wait(200);click('[data-action="add-note"]');await ready('#note-text');document.querySelector('#note-text').value='界面测试笔记';document.querySelector('#note-quote').value='山间来信';click('[data-action="save-note"]');await until(()=>!document.querySelector('dialog[open]'));
+      click('[data-action="reader-settings"]');await ready('#font-size');const input=document.querySelector('#font-size');input.value='26';input.dispatchEvent(new Event('input',{bubbles:true}));click('[data-action="close-dialog"]');assert(getComputedStyle(document.querySelector('.reader-text')).fontSize==='26px');
+      click('[data-action="exit-reader"]');await ready('.book-card');click('[data-page="notes"]');await ready('.note-quote');assert(document.querySelector('main').textContent.includes('界面测试笔记'));click('[data-page="library"]');await ready('.book-card');click('[data-action="read"]');await ready('.reader-text');
+    });
+    await test('search navigates to matching text; contents change chapters',async()=>{
+      click('[data-action="search-book"]');await ready('#book-search');document.querySelector('#book-search').value='河流';click('[data-action="run-search"]');await ready('[data-action="jump-result"]');click('[data-action="jump-result"]');await ready('.reader-text mark');assert(document.querySelector('mark').textContent==='河流');
+      click('[data-action="toc"]');await ready('[data-action="jump-chapter"]');click('[data-action="jump-chapter"][data-chapter="1"]');await until(()=>document.querySelector('.chapter-heading')?.textContent.includes('第二章'));click('[data-action="exit-reader"]');await ready('.book-card');
+    });
+    await test('TXT file import and EPUB roundtrip',async()=>{
+      const file=new File(['第一章 测试\n这是导入测试的正文。\n第二章 继续\n下一章内容。'],'import.txt',{type:'text/plain'}),dt=new DataTransfer();dt.items.add(file);const input=document.querySelector('#file-input');input.files=dt.files;input.dispatchEvent(new Event('change'));
+      await until(()=>document.querySelectorAll('.book-card').length===2);const b=(await storage.all()).find(b=>b.title==='import');const restored=await readEpub(writeEpub(b));assert(restored.chapters.length===2);assert(restored.chapters[1].text.includes('下一章内容'));
+    });
+    await test('DOM parser orders catalog and strips scripts; paginated pages combine',async()=>{
+      const catalog=parseCatalog(catalogHtml,'https://example.com/book/');assert(catalog.chapters.length===3);assert(catalog.chapters[0].title==='第一章 风起');const chapter=parseChapter(chapterHtml,'https://example.com/book/1.html');assert(chapter.nextUrl==='https://example.com/book/1_2.html');assert(!/广告|alert|请收藏/.test(chapter.text));assert(!window.chapterExecuted);
+      const full=await getChapter(async url=>({url,html:url.endsWith('1_2.html')?'<div id="content">这是分页后的第二段正文，需要拼接在第一段之后。为了验证解析功能，这里再写一些测试文字。</div>':chapterHtml}),{url:'https://example.com/book/1.html',title:'第一章'});assert(full.text.includes('分页后的第二段'));
+      const paged=await getCatalog(async url=>({url,html:url.includes('page2')?'<div id="list"><a href="/book/4.html">第四章 新篇</a></div>':catalogHtml.replace('</body>','<a href="/page2">下一页</a></body>')}),'https://example.com/catalog');assert(paged.chapters.length===4);
+    });
+    await test('chapter DOM fallback accepts unknown story containers and diagnoses challenge pages',async()=>{
+      const text='山间的风带来雨后的气息，她推开窗，远处的灯在薄雾里亮着。没有人催促，路边的河流仍旧安静。';
+      const html='<html><head><title>第45章 测试 - 小说</title></head><body><h1>网站名称</h1><h2>第45章 测试</h2><div class="novel-new-layout"><p>'+text+'</p><p>'+text+'</p><p>'+text+'</p></div><nav><a href="45_2">下一页</a></nav></body></html>';
+      const chapter=parseChapter(html,'https://example.com/45');assert(chapter.text.includes('薄雾'));assert(chapter.title==='第45章 测试');assert(chapter.nextUrl==='https://example.com/45_2');
+      try{parseChapter('<html><head><title>Just a moment...</title></head><body><form id="challenge-form">Verify</form></body></html>','https://example.com/45');throw new Error('Expected challenge');}catch(error){assert(error.code==='ERR_CHAPTER_VERIFICATION');assert(error.retryable===false);assert(error.diagnostic.html.includes('challenge-form'));}
+    });
+    await test('reading continues while background fetch adds chapters without replacing the article',async()=>{
+      const body='这是离线抓取测试正文。河流穿过村庄，风从山间吹来，故事从这里开始。每个章节都应该被保存到本地书库，下一次打开仍然可以阅读。';
+      window.mockFetches=[];window.BookReaderNative={fetchPage(id,url){
+        window.mockFetches.push(url);
+        const finish=()=>window.bookReaderNativeResult(id,{url,html:url.endsWith('/catalog')?catalogHtml:'<h1>测试章节</h1><div id="content">'+Array(12).fill(body).join('<br><br>')+'</div>'});
+        if(url.endsWith('/2.html'))window.releasePendingChapter=finish;else setTimeout(finish,10);
+      }};
+      click('[data-page="online"]');await ready('#source-url');document.querySelector('#source-url').value='https://example.com/catalog';click('[data-action="parse-url"]');await ready('#range-end');document.querySelector('#range-end').value='2';click('[data-action="download"]');
+      await ready('[data-action="read-downloading"]:not([disabled])');click('[data-action="read-downloading"]');await ready('.reader-text');await wait(100);
+      const article=document.querySelector('.reader-text'),scroller=document.querySelector('#reader-scroll');scroller.scrollTop=150;await wait(100);const top=scroller.scrollTop;
+      click('[data-action="add-mark"]');await until(()=>window.releasePendingChapter);window.releasePendingChapter();
+      await until(()=>document.querySelector('#reader-download-task')?.title.includes('抓取已结束'));
+      assert(document.querySelector('.reader-text')===article,'Reader article was replaced');assert(scroller.scrollTop===top,'Scroll position changed');assert(document.querySelector('#reader-chapter-number').textContent==='1 / 2 章');
+      await until(()=>document.querySelector('#download-task')?.hidden===true);assert(document.querySelector('#reader-download-task'),'Task toolbar entry missing');assert(scroller.scrollTop===top,'Collapsing task notice moved the reader');
+      const book=(await storage.all()).find(b=>b.title==='测试小说');assert(book.chapters.length===2);assert(book.bookmarks.length===1);assert(window.mockFetches.length===3);
+      click('[data-action="exit-reader"]');await ready('.book-card');click('[data-page="online"]');await ready('[data-action="download"]');click('[data-action="download"]');await wait(100);assert(window.mockFetches.length===3);assert((await storage.get('draft')).completed.length===2);delete window.BookReaderNative;
+      click('[data-page="library"]');await ready('.book-card');
+    });
+    await test('malicious backup is rejected without modifying bookshelf',async()=>{
+      const before=(await storage.all()).length;const input=document.querySelector('#backup-input'),dt=new DataTransfer();dt.items.add(new File([JSON.stringify({version:1,books:[{id:'<script>'}]})],'bad.json',{type:'application/json'}));input.files=dt.files;input.dispatchEvent(new Event('change'));await wait(200);assert((await storage.all()).length===before);assert(document.querySelector('#toast').textContent.includes('备份书籍数据不完整'));
+    });
+  }
+  report.textContent=results.join('\n')+'\nALL PASSED';document.documentElement.dataset.tests='passed';
+}catch(error){report.hidden=false;report.textContent=results.join('\n')+'\nFAILED: '+error.stack;document.documentElement.dataset.tests='failed';}
