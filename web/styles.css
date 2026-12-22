@@ -272,6 +272,7 @@ body:has(dialog[open]),body.is-reading{overflow:hidden}
   --reader-top:max(env(safe-area-inset-top,0px),var(--reader-safe-top,0px));
   --reader-bottom:max(env(safe-area-inset-bottom,0px),var(--reader-safe-bottom,0px));
   --rail:clamp(230px,21vw,360px);--head:74px;
+  --page-top:20px;--page-bottom:28px;
   --page-gutter:max(calc(var(--rail) + 38px),calc((100vw - var(--read-width))/2));
   height:100vh;height:100dvh;position:relative;overflow:hidden;background:var(--read-bg);color:var(--read-ink);filter:brightness(var(--brightness))
 }
@@ -289,7 +290,7 @@ body:has(dialog[open]),body.is-reading{overflow:hidden}
 .reader-text mark{background:#e1cf78;color:#31392b}
 .reader-end{margin-top:40px}
 .reader[data-mode="page"] .reader-scroll{overflow:hidden;touch-action:pinch-zoom;padding:0}
-.reader[data-mode="page"] .reader-pages{width:calc(100% - 2*var(--page-gutter));height:calc(100% - 48px);margin:20px var(--page-gutter) 28px;column-count:1;column-fill:auto;column-gap:calc(2*var(--page-gutter));overflow:visible}
+.reader[data-mode="page"] .reader-pages{width:calc(100% - 2*var(--page-gutter));height:calc(100% - var(--page-top) - var(--page-bottom));margin:var(--page-top) var(--page-gutter) var(--page-bottom);column-count:1;column-fill:auto;column-gap:calc(2*var(--page-gutter));overflow:visible}
 .reader[data-mode="page"] .reader-text p{orphans:2;widows:2}
 .reader[data-mode="page"] .chapter-heading{break-after:avoid}
 .reader[data-mode="page"] .reader-end{display:none}
@@ -412,12 +413,12 @@ body:has(dialog[open]),body.is-reading{overflow:hidden}
   .pref-links .option{gap:10px}
   #cloud .wrap{margin-bottom:0}
   .cloud-feedback{position:sticky;bottom:88px}
-  .reader{--page-gutter:clamp(22px,6.55vw,42px);--head:55px}
+  .reader{--page-gutter:clamp(22px,6.55vw,42px);--head:55px;--page-top:8px;--page-bottom:10px}
   .reader-mini-head{padding:0 var(--page-gutter) 0 17px;gap:5px}
   .reader-mini-head .icon-btn{margin:0;width:25px}
   .reader-mini-head .ico{width:17px}
   .chapter-name{max-width:50%}
-  .reader-scroll{padding-block:24px 68px}
+  .reader-scroll{padding-block:12px 50px}
   .chapter-heading{font-size:30px;margin:16px 0 31px}
   .reader-head{padding-inline:7px;gap:5px;box-shadow:0 2px 16px #1b302c0a}
   .reader-tools{gap:0;margin-left:auto}

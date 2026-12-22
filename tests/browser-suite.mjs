@@ -252,6 +252,8 @@ try{
       assert(footer.scrollWidth<=footer.clientWidth,'Chapter buttons overflow the footer');
       const viewport=document.querySelector('#reader-scroll');
       const height=viewport.clientHeight;
+      const scrollStyle=getComputedStyle(viewport);
+      assert(scrollStyle.paddingTop==='12px'&&scrollStyle.paddingBottom==='50px','Unexpected mobile scroll padding');
       click('.tool-strip [data-action="night"]');await ready('.reader[data-theme="dark"]');
       click('.tool-strip [data-action="night"]');await ready('.reader[data-theme="paper"]');
       click('.tool-strip [data-action="reader-settings"]');await ready('#font-size');
@@ -259,6 +261,14 @@ try{
       click('#dialog [data-action="close-dialog"]');await until(()=>!document.querySelector('#dialog').open);
       click('[data-action="fullscreen"]');await ready('.reading-immersive');
       assert(height===viewport.clientHeight,'toolbar toggle resized the reading viewport');
+      const pages=viewport.querySelector('.reader-pages').getBoundingClientRect();
+      const head=document.querySelector('.reader-mini-head').getBoundingClientRect();
+      const meter=document.querySelector('.reader-mini-foot .meter').getBoundingClientRect();
+      assert(Math.abs(pages.top-head.bottom-8)<1,'Unexpected gap below the mobile header');
+      assert(Math.abs(meter.top-pages.bottom-20)<1,'Unexpected gap above the mobile progress bar');
+      const text=document.createRange();text.selectNodeContents(viewport.querySelector('.reader-text'));
+      const lines=[...text.getClientRects()].filter(r=>r.width&&r.height);
+      assert(lines.length&&lines.every(r=>r.top>=pages.top-1&&r.bottom<=pages.bottom+1),'Text outside the page');
       click('[data-action="exit-reader"]');await ready('.book-card');
     });
   }else{
