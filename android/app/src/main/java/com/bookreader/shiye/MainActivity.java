@@ -56,7 +56,9 @@ public class MainActivity extends Activity {
     private final LanTransport lan = new LanTransport();
     private final GithubService githubService=new GithubService(this);
     private final ExecutorService githubWorker=Executors.newSingleThreadExecutor();
-    private volatile boolean foreground;
+    private volatile boolean foreground,backgroundSession;
+    private volatile int syncFlags;
+    private boolean tickPending;
     private final Map<String, SaveTask> saves = new ConcurrentHashMap<>();
     private SaveTask selectedSave;
     private String selectedCall;
@@ -150,18 +152,44 @@ public class MainActivity extends Activity {
     private void reply(String id,JSONObject result){runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window.bookReaderNativeResult("+JSONObject.quote(id)+","+result+")",null);});}
     private void fail(String id,Exception ex){try{reply(id,new JSONObject().put("error",ex.getMessage()==null?"操作失败":ex.getMessage()));}catch(Exception ignored){}}
     public class Bridge {
+        // Flags: cloud transfer, LAN transfer, cloud automatic, LAN automatic.
+        @JavascriptInterface public void syncPolicy(int flags){
+            syncFlags=flags&15;
+            if(syncFlags==0)runOnUiThread(()->{
+                if(backgroundSession&&syncFlags==0)endBackgroundSync();
+            });
+        }
+        @JavascriptInterface public boolean syncNotifications(){
+            return getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
+        }
+        @JavascriptInterface public void requestSyncNotifications(){
+            runOnUiThread(()->{
+                if(!foreground)return;
+                if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        !=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},48);
+                }else if(!syncNotifications()){
+                    startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));
+                }
+            });
+        }
         @JavascriptInterface public void github(String id,String op,String json){
             githubWorker.execute(()->{
-                try{reply(id,githubService.request(op,json));}
+                try{
+                    if("github".equals(op)&&!foreground&&(backgroundFlags()&5)==0)
+                        throw new IOException("后台云同步已暂停");
+                    reply(id,githubService.request(op,json));
+                }
                 catch(Exception ex){fail(id,ex);}
             });
         }
         @JavascriptInterface public void lanRequest(String id,String op,String value){
             lanWorker.execute(()->{
                 try{
-                    if(!foreground&&!"stop".equals(op))throw new IOException("请在前台同步");
+                    if(!lanAllowed()&&!"stop".equals(op))throw new IOException("后台同步已暂停");
                     String result=lan.request(op,value);
-                    if(!foreground)lan.close();
+                    if(!lanAllowed())lan.close();
                     reply(id,new JSONObject().put("value",result));
                 }catch(EOFException ex){fail(id,new IOException("对方已断开或取消同步"));}
                 catch(Exception ex){fail(id,ex);}
@@ -334,7 +362,44 @@ public class MainActivity extends Activity {
         if(readerVolumeKeys.remove(keyCode))return true;
         return super.onKeyUp(keyCode,event);
     }
-    @Override protected void onPause(){foreground=false;lan.close();super.onPause();readerVolumeKeys.clear();cancelSpeech();if(web!=null)web.onPause();}
-    @Override protected void onResume(){super.onResume();foreground=true;if(web!=null)web.onResume();githubService.onResume();}
-    @Override protected void onDestroy(){if(Build.VERSION.SDK_INT>=33&&backCallback!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);lan.close();githubWorker.shutdownNow();lanWorker.shutdownNow();worker.shutdownNow();cancelSpeech();if(tts!=null)tts.shutdown();if(fileCallback!=null)fileCallback.onReceiveValue(null);for(SaveTask t:saves.values())t.file.delete();if(selectedSave!=null)selectedSave.file.delete();if(web!=null){web.removeJavascriptInterface("BookReaderNative");web.destroy();web=null;}super.onDestroy();}
+    int backgroundFlags(){return backgroundSession?syncFlags:0;}
+    private boolean lanAllowed(){return foreground||(backgroundFlags()&10)!=0;}
+    void syncSignal(String event){
+        if(web==null)return;
+        boolean tick=event.equals("tick");
+        if(tick&&tickPending)return;
+        if(tick)tickPending=true;
+        web.evaluateJavascript("window.bookReaderSyncSignal?.("+JSONObject.quote(event)+")",ignored->{if(tick)tickPending=false;});
+    }
+    private void endBackgroundSync(){
+        backgroundSession=false;
+        SyncService.end(this);
+        if(!foreground){
+            lan.close();
+            if(web!=null)web.onPause();
+        }
+    }
+    void stopBackgroundSync(){
+        if(!backgroundSession)return;
+        syncSignal("stop");
+        endBackgroundSync();
+    }
+    @Override protected void onPause(){
+        foreground=false;
+        if(syncFlags!=0&&!isFinishing()&&!isChangingConfigurations()){
+            backgroundSession=true;
+            try{SyncService.begin(this);}
+            catch(RuntimeException blocked){stopBackgroundSync();}
+        }
+        if(!lanAllowed())lan.close();
+        super.onPause();readerVolumeKeys.clear();cancelSpeech();
+        if(!backgroundSession&&web!=null)web.onPause();
+    }
+    @Override protected void onResume(){
+        super.onResume();foreground=true;
+        endBackgroundSync();
+        if(web!=null){web.onResume();syncSignal("resume");}
+        githubService.onResume();
+    }
+    @Override protected void onDestroy(){endBackgroundSync();if(Build.VERSION.SDK_INT>=33&&backCallback!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);lan.close();githubWorker.shutdownNow();lanWorker.shutdownNow();worker.shutdownNow();cancelSpeech();if(tts!=null)tts.shutdown();if(fileCallback!=null)fileCallback.onReceiveValue(null);for(SaveTask t:saves.values())t.file.delete();if(selectedSave!=null)selectedSave.file.delete();if(web!=null){web.removeJavascriptInterface("BookReaderNative");web.destroy();web=null;}super.onDestroy();}
 }

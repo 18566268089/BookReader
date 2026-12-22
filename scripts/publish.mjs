@@ -22,6 +22,17 @@ export async function publish({apk,desktop,signature,token,commit,fetcher=fetch}
   if(ref.ok){
     const tagged=await request(api+'/commits/'+tag);
     if(tagged.sha!==commit)throw Error('该版本标签已指向其他提交');
+    const existing=await fetcher(api+'/releases/tags/'+tag,{redirect:'error',signal:AbortSignal.timeout(30000),
+      headers:{Authorization:'Bearer '+token,'User-Agent':'BookReader-Release'}});
+    if(existing.ok){
+      const release=await existing.json();
+      const complete=[apkName,apkName+'.sha256',desktopName,desktopName+'.sig'].every(name=>
+        release.assets?.some(asset=>asset.name===name&&asset.size>0&&/^sha256:[a-f0-9]{64}$/.test(asset.digest)));
+      if(release.tag_name!==tag||release.draft||release.prerelease||!complete)
+        throw Error('同名版本尚未正式发布或缺少附件，请检查已有版本');
+      return release.html_url;
+    }
+    if(existing.status!==404)throw Error('查询现有版本失败 HTTP '+existing.status);
   }else if(ref.status!==404)throw Error('查询版本标签失败 HTTP '+ref.status);
   const draft=await request(api+'/releases','POST',{tag_name:tag,target_commitish:commit,name:'拾页 '+tag,
     draft:true,generate_release_notes:true});

@@ -120,10 +120,62 @@ try{
     await test('malicious backup is rejected without modifying bookshelf',async()=>{
       const before=(await storage.all()).length;const input=document.querySelector('#backup-input'),dt=new DataTransfer();dt.items.add(new File([JSON.stringify({version:1,books:[{id:'<script>'}]})],'bad.json',{type:'application/json'}));input.files=dt.files;input.dispatchEvent(new Event('change'));await wait(200);assert((await storage.all()).length===before);assert(document.querySelector('#toast').textContent.includes('备份书籍数据不完整'));
     });
-    await test('private cloud settings, upload, snapshot list and release prompt via mocked Android bridge',async()=>{
-      const files=new Map();
-      window.BookReaderNative={github(id,op,json){
+    await test('Android LAN keeps an approved transfer alive when hidden, then releases it',async()=>{
+      const {createIdentity,syncSession}=await import('../web/lan-protocol.mjs');
+      const peer=await createIdentity(),policies=[];
+      function queue(){
+        const data=[],waiting=[];
+        return {push(value){if(waiting.length)waiting.shift()(value);else data.push(value);},
+          pop(){return data.length?Promise.resolve(data.shift()):new Promise(resolve=>waiting.push(resolve));}};
+      }
+      const incoming=queue(),outgoing=queue();
+      let session,received=false;
+      const visibility=hidden=>{
+        Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      window.BookReaderNative={
+        syncNotifications:()=>true,
+        syncPolicy(mask){policies.push(mask);if(mask===2)queueMicrotask(()=>visibility(true));},
+        async lanRequest(id,op,value){
+          if(op==='connect'){
+            session=syncSession({self:peer,initiator:false,io:{read:outgoing.pop,send:incoming.push},
+              authorize:()=>true,snapshot:()=>({version:1,books:[],bookSources:[]}),
+              validate:data=>data,apply:data=>{received=data.books.length>0&&document.hidden;}});
+          }
+          if(op==='send')outgoing.push(value);
+          window.bookReaderNativeResult(id,{value:op==='read'?await incoming.pop():op==='scan'?'192.168.1.8||':''});
+        }
+      };
+      try{
+        click('[data-page="settings"]');await ready('#lan-sync');
+        click('[data-action="lan-toggle"]');await ready('#lan-ip');
+        await until(()=>document.querySelector('#lan-address').textContent.includes('192.168.1.8'));
+        document.querySelector('#lan-ip').value='192.168.1.9';
+        click('[data-action="lan-connect"]:not([data-ip])');await ready('#lan-code');
+        assert(!policies.includes(2),'must wait for approval');
+        click('[data-action="lan-approve"]');
+        await until(()=>document.querySelector('#lan-status').textContent.includes('同步完成'));
+        await session;
+        assert(received&&policies.at(-1)===0,'hidden LAN transfer or release failed');
+        visibility(false);window.bookReaderSyncSignal('resume');
+        click('[data-action="lan-toggle"]');await until(()=>!document.querySelector('#lan-ip'));
+        click('[data-page="library"]');await ready('.book-card');
+      }finally{delete document.hidden;delete window.BookReaderNative;}
+    });
+    await test('Android cloud settings, background upload, stop, automatic sync, snapshots and release prompt via mock bridge',async()=>{
+      const files=new Map(),policies=[];
+      const visibility=hidden=>{
+        Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      let hideDuringUpload=true,stopAtRequest=false;
+      window.BookReaderNative={syncPolicy:mask=>policies.push(mask),syncNotifications:()=>false,github(id,op,json){
         const {repo,path,method,body}=JSON.parse(json);
+        if(hideDuringUpload&&path?.startsWith('objects/')&&method==='PUT'){
+          hideDuringUpload=false;visibility(true);
+        }
+        if(stopAtRequest){stopAtRequest=false;visibility(true);window.bookReaderSyncSignal('stop');}
         let response={status:200,data:{private:true,full_name:repo,default_branch:'main'}};
         if(op==='latest')response.data={tag_name:'v9.0.0',assets:[{name:'BookReader-9.0.0.apk',size:10240,digest:'sha256:'+'a'.repeat(64)}]};
         else if(path==='snapshots')response.data=[...files.keys()].filter(k=>k.startsWith('snapshots/')).map(k=>({type:'file',name:k.slice(10),sha:'abc'}));
@@ -133,6 +185,8 @@ try{
       }};
       try{
         click('[data-page="settings"]');await ready('#cloud-token');
+        assert(document.querySelector('[data-action="background-switch"]').checked);
+        assert(!document.querySelector('[data-action="background-notify"]').hidden);
         document.querySelector('#cloud-repo').value='example/private-reader';
         document.querySelector('#cloud-token').value='test-credential';
         document.querySelector('#cloud-pass').value='example-test-only';
@@ -142,10 +196,28 @@ try{
         click('[data-action="cloud-sync"]');
         await until(()=>document.querySelector('#cloud-status').textContent.includes('同步完成'));
         assert(files.has('index.json')&&[...files.keys()].some(p=>p.startsWith('objects/')));
+        assert(document.hidden&&!hideDuringUpload&&policies.includes(1)&&policies.at(-1)===0,'background upload');
+        visibility(false);window.bookReaderSyncSignal('resume');
+        stopAtRequest=true;
+        click('[data-action="cloud-sync"]');
+        await until(()=>document.querySelector('#cloud-status').textContent.includes('中止'));
+        assert(document.hidden&&policies.at(-1)===0,'notification stop');
+        visibility(false);window.bookReaderSyncSignal('resume');
+        click('#cloud-auto');click('[data-action="cloud-save"]');
+        await until(()=>policies.at(-1)===4);
+        const clock=Date.now;
+        try{
+          Date.now=()=>clock()+240000;
+          visibility(true);window.bookReaderSyncSignal('tick');
+          await until(()=>policies.includes(5)&&policies.at(-1)===4);
+          assert(document.querySelector('#cloud-status').textContent.includes('同步完成'),'background auto merge');
+        }finally{Date.now=clock;visibility(false);window.bookReaderSyncSignal('resume');}
+        click('#cloud-auto');click('[data-action="cloud-save"]');
+        await until(()=>policies.at(-1)===0);
         click('[data-action="cloud-list"]');await ready('[data-action="cloud-restore"]');
         click('[data-action="cloud-check"]');await ready('[data-action="cloud-install"]');
         click('[data-page="library"]');await ready('.book-card');
-      }finally{delete window.BookReaderNative;}
+      }finally{delete document.hidden;delete window.BookReaderNative;}
     });
   }
   report.textContent=results.join('\n')+'\nALL PASSED';document.documentElement.dataset.tests='passed';

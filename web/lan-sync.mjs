@@ -5,13 +5,16 @@ import {createIdentity,syncSession} from './lan-protocol.mjs';
 
 const label=id=>'拾页 · '+id.slice(-6).toUpperCase();
 const button=(action,text,attrs='',style='secondary')=>`<button class="${style}" data-action="lan-${action}" ${attrs}>${text}</button>`;
-export function createLanSync({idle,atSettings,snapshot,validate,apply,showDialog,closeDialog,dialog,toast}){
+export function createLanSync({background,idle,atSettings,snapshot,validate,apply,showDialog,closeDialog,dialog,toast}){
   let prefs={enabled:false,auto:false,paired:[]},self,started=false,scanning=false,busy=false;
   let nearby=[],addresses='',message='',pending,attempt=0,nextStart=0;
   const cooldown=new Map();
   const save=()=>storage.set('lanPrefs',prefs);
   const paired=id=>prefs.paired.find(p=>p.id===id);
-  const allowed=()=>prefs.enabled&&!document.hidden&&idle()&&(atSettings()||prefs.auto&&prefs.paired.length>0);
+  let approved=false;
+  const autoEnabled=()=>prefs.enabled&&prefs.auto&&prefs.paired.length>0;
+  const allowed=()=>prefs.enabled&&background.allowed&&idle()&&
+    (document.hidden?(approved||autoEnabled()):(atSettings()||autoEnabled()));
   function html(){
     return `<div id="lan-sync" class="setting-group">
       <div class="row between wrap"><h3>局域网同步</h3>${button('toggle',prefs.enabled?'关闭同步':'开启同步',busy?'disabled':'',prefs.enabled?'secondary':'primary')}</div>
@@ -27,6 +30,7 @@ export function createLanSync({idle,atSettings,snapshot,validate,apply,showDialo
     </div>`;
   }
   function update(reset=false){
+    background.track('lan',approved,autoEnabled());
     let root=document.querySelector('#lan-sync');if(!root)return;
     if(reset){root.outerHTML=html();root=document.querySelector('#lan-sync');}
     root.querySelector('#lan-status').textContent=message;
@@ -47,7 +51,7 @@ export function createLanSync({idle,atSettings,snapshot,validate,apply,showDialo
   }
   function status(text){message=text;update();}
   function confirmPeer(peer,ip){
-    if(!atSettings()||dialog.open)return false;
+    if(document.hidden||!atSettings()||dialog.open)return false;
     return new Promise(resolve=>{
       const timer=setTimeout(()=>{if(pending)closeDialog();},60000);
       pending=()=>{pending=null;resolve(true);closeDialog();};
@@ -59,7 +63,7 @@ export function createLanSync({idle,atSettings,snapshot,validate,apply,showDialo
     });
   }
   async function stop(){
-    attempt++;if(pending)closeDialog();
+    attempt++;approved=false;update();if(pending)closeDialog();
     if(started){started=false;await lanRequest('stop').catch(()=>{});}
     nearby=[];addresses='';
   }
@@ -78,9 +82,11 @@ export function createLanSync({idle,atSettings,snapshot,validate,apply,showDialo
           if(expected&&expected!==peer.id)throw Error('对方设备已变化，请刷新后重新配对');
           const known=paired(peer.id);
           if(known&&known.pub!==peer.pub)throw Error('设备身份不匹配');
-          if(peer.automatic)return peer.paired&&prefs.auto;
-          if(peer.paired&&(initiator||prefs.auto))return true;
-          return confirmPeer(peer,ip);
+          const accepted=peer.automatic?peer.paired&&prefs.auto:
+            (peer.paired&&(initiator||prefs.auto))||await confirmPeer(peer,ip);
+          if(!accepted||epoch!==attempt||!background.allowed)return false;
+          approved=true;update();
+          return true;
         },
         snapshot:()=>{guard();return snapshot();},
         apply:async (data,original)=>{guard();await apply(data,original);}
@@ -97,7 +103,7 @@ export function createLanSync({idle,atSettings,snapshot,validate,apply,showDialo
       }
     }finally{
       if(started&&epoch===attempt)await lanRequest('drop').catch(()=>{});
-      busy=false;update();
+      approved=false;busy=false;update();
     }
   }
   async function scan(){
@@ -135,19 +141,24 @@ export function createLanSync({idle,atSettings,snapshot,validate,apply,showDialo
     prefs=await storage.get('lanPrefs')||prefs;
     if(prefs.enabled)update(true);
     document.addEventListener('visibilitychange',()=>{
-      if(document.hidden)stop();else{nextStart=0;scan();}
+      if(document.hidden){
+        if(pending||!allowed())stop();
+      }else{nextStart=0;scan();}
     });
     window.addEventListener('pagehide',stop);
     setInterval(scan,2000);scan();
   }
-  return {html,init,get busy(){return busy;},refresh(){update();scan();},actions:{
+  return {html,init,
+    backgroundTick:scan,
+    stopBackground(){stop().catch(console.error);},
+    get busy(){return busy;},refresh(){update();scan();},actions:{
     async 'lan-toggle'(){
       if(busy)return;
       prefs.enabled=!prefs.enabled;nextStart=0;message='';
       if(!prefs.enabled)await stop();
       await save();update(true);scan();
     },
-    async 'lan-auto'(el){prefs.auto=el.checked;cooldown.clear();await save();scan();},
+    async 'lan-auto'(el){prefs.auto=el.checked;cooldown.clear();update();await save();scan();},
     'lan-approve'(){pending?.();},'lan-cancel':closeDialog,
     async 'lan-abort'(){await stop();status('已取消本次同步');},
     'lan-scan'(){nextStart=0;scan();},
@@ -160,7 +171,7 @@ export function createLanSync({idle,atSettings,snapshot,validate,apply,showDialo
     },
     async 'lan-forget'(el){
       if(!confirm('解除配对后，双方需要重新核对数字才能同步。已同步的数据将保留。'))return;
-      prefs.paired=prefs.paired.filter(p=>p.id!==el.dataset.device);
+      prefs.paired=prefs.paired.filter(p=>p.id!==el.dataset.device);update();
       await save();status('已解除配对');
     }
   }};

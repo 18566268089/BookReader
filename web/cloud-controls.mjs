@@ -6,7 +6,7 @@ import {version} from './release.mjs';
 
 const get=id=>document.getElementById(id);
 const button=(id,text,primary=false)=>`<button class="${primary?'primary':'secondary'}" data-action="cloud-${id}">${text}</button>`;
-export function cloudControls({idle,library,apply,validate,toast}){
+export function cloudControls({background,idle,library,apply,validate,toast}){
   let config={},secrets={},state={},message='',updateText='',available,busy=false,checking=false,started=false;
   const saveState=()=>storage.set('cloudState',state);
   const status=text=>{message=text;if(get('cloud-status'))get('cloud-status').textContent=text;};
@@ -28,7 +28,7 @@ export function cloudControls({idle,library,apply,validate,toast}){
           ${check('includeCache','备份在线书籍及已下载的章节')}
           ${check('weekly','每周快照，最近保留 5 份',true)}
           ${check('deletes','同步删除和取消收藏（含局域网，保留 30 天）')}
-          ${check('auto','在书架和设置页自动同步')}
+          ${check('auto','自动同步书架和阅读进度')}
           ${check('paused','隐私模式，暂停自动云同步')}
         </div>
         <p>未备份正文的本地书只能恢复记录，需重新导入同一版本。关闭正文备份不会删除已有云端副本。</p>
@@ -49,7 +49,10 @@ export function cloudControls({idle,library,apply,validate,toast}){
       <div class="row wrap">${button('check','检查更新')}${available?button('install',window.BookReaderNative||available.portable?'下载并安装 v'+available.version:'下载 Windows 便携版',true):''}</div>
       <p role="status" id="update-status">${e(updateText)}</p></section>`;
   }
+  let transferring=false,probing=false;
+  const autoEnabled=()=>!!(started&&config.auto&&!config.paused&&secrets.token);
   function refresh(){
+    background.track('cloud',transferring,autoEnabled());
     if(get('cloud')){
       get('cloud').querySelectorAll('button').forEach(el=>{el.disabled=busy;});
       const cancel=get('cloud').querySelector('[data-action="cloud-cancel"]');
@@ -65,15 +68,15 @@ export function cloudControls({idle,library,apply,validate,toast}){
     return {config:{repo,...flags},secrets:{token,passphrase}};
   }
   let cancel=false;
-  async function execute(fn){
+  async function execute(fn,transfer=false){
     if(busy)return;
-    busy=true;cancel=false;refresh();
+    busy=true;transferring=transfer;cancel=false;refresh();
     try{await fn();}
     catch(err){status(err.message||'同步未完成');if(get('cloud'))toast(message);}
-    finally{busy=false;refresh();}
+    finally{busy=false;transferring=false;refresh();}
   }
   function guard(){
-    if(cancel||document.hidden||!idle())throw Error('同步已中止，请停留在书架或设置页重试');
+    if(cancel||!background.allowed||!idle())throw Error('同步已中止，请停留在书架或设置页重试');
   }
   async function save(){
     const next=readInputs();
@@ -99,6 +102,7 @@ export function cloudControls({idle,library,apply,validate,toast}){
   }
   async function restore(data){
     guard();
+    if(document.hidden)throw Error('请回到前台确认恢复备份');
     if(!confirm('将用所选备份替换本机书库和书源，共 '+data.books.length+' 本书。确定继续？'))return;
     const old=library();await storage.set('cloudUndo',old);
     config.auto=false;await storage.set('cloudConfig',config);
@@ -108,7 +112,9 @@ export function cloudControls({idle,library,apply,validate,toast}){
     guard();
     if(!secrets.token)throw Error('请先保存仓库、访问令牌和加密口令');
     status('正在连接 GitHub…');
-    const api=await openRepository({...config,...secrets});
+    const api=await openRepository({...config,...secrets},(op,args)=>{
+      guard();return bridge(op,args);
+    });
     const opts={...config,...secrets,mode,guard,progress:text=>{guard();status(text);}};
     if(mode==='list'){
       const files=(await api.list()).filter(f=>snapshotPattern.test(f.path)).reverse();
@@ -119,6 +125,7 @@ export function cloudControls({idle,library,apply,validate,toast}){
     const original=library(),data=structuredClone(original);
     const revision=await storage.get('libraryRevision');
     if(!config.deletes)data.deleted={};
+    if(mode==='push'&&document.hidden)throw Error('请回到前台确认覆盖云端');
     if(mode==='push'&&!confirm('将以本机数据覆盖云端，云端独有书籍会从最新备份中移除。继续？')){status('已取消覆盖');return;}
     if(automatic&&revision&&revision===state.revision&&Date.now()-(state.lastFull||0)<86400000)opts.etag=state.etag;
     let etag='';
@@ -136,12 +143,16 @@ export function cloudControls({idle,library,apply,validate,toast}){
   }
   let lastProbe=0,lastPush=0;
   async function auto(){
-    if(!started||!config.auto||config.paused||!secrets.token||busy||!idle()||document.hidden||get('cloud')?.querySelector('details[open]'))return;
-    const now=Date.now(),revision=await storage.get('libraryRevision');
-    const dirty=revision!==state.revision;
-    if(now-lastProbe<60000||dirty&&(now-revision<60000||now-lastPush<180000))return;
-    lastProbe=now;if(dirty)lastPush=now;
-    await execute(()=>run('merge',true));
+    const ready=()=>autoEnabled()&&!busy&&idle()&&background.allowed&&!get('cloud')?.querySelector('details[open]');
+    if(probing||!ready()||Date.now()-lastProbe<60000)return;
+    probing=true;
+    try{
+      const revision=await storage.get('libraryRevision'),now=Date.now();
+      const dirty=revision!==state.revision;
+      if(!ready()||dirty&&(now-revision<60000||now-lastPush<180000))return;
+      lastProbe=now;if(dirty)lastPush=now;
+      await execute(()=>run('merge',true),true);
+    }finally{probing=false;}
   }
   async function init(){
     config=await storage.get('cloudConfig')||{};state=await storage.get('cloudState')||{};
@@ -150,12 +161,16 @@ export function cloudControls({idle,library,apply,validate,toast}){
       catch{message='无法读取本机凭据，请重新填写';}
     }
     started=true;
-    if(get('cloud')){get('cloud').outerHTML=html();get('reader-updates').outerHTML=updates();refresh();}
+    if(get('cloud')){get('cloud').outerHTML=html();get('reader-updates').outerHTML=updates();}
+    refresh();
     const wake=()=>setTimeout(()=>{if(!document.hidden){auto().catch(console.error);if(window.BookReaderNative||location.protocol==='http:')check();}},5000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});
     wake();setInterval(()=>auto().catch(console.error),15000);
   }
-  return {html,updates,refresh,init,get busy(){return busy;},get deletes(){return !!config.deletes;},
+  return {html,updates,refresh,init,
+    backgroundTick(){auto().catch(console.error);},
+    stopBackground(){if(transferring){cancel=true;status('后台同步已停止');}},
+    get busy(){return busy;},get deletes(){return !!config.deletes;},
     async fetchBook(book){
       if(!secrets.token)throw Error('请在偏好设置中连接原备份仓库');
       const full=await downloadBook(await openRepository({...config,...secrets}),book,secrets);
@@ -169,9 +184,9 @@ export function cloudControls({idle,library,apply,validate,toast}){
         config={};secrets={};await storage.set('cloudConfig',null);state.etag='';state.last=0;await saveState();
         status('已清除本机配置');get('cloud').outerHTML=html();
       }),
-      'cloud-sync':()=>execute(()=>run()),'cloud-push':()=>execute(()=>run('push')),
-      'cloud-pull':()=>execute(()=>run('pull')),'cloud-list':()=>execute(()=>run('list')),
-      'cloud-restore':el=>execute(()=>run('restore',false,el.dataset.path)),
+      'cloud-sync':()=>execute(()=>run(),true),'cloud-push':()=>execute(()=>run('push'),true),
+      'cloud-pull':()=>execute(()=>run('pull'),true),'cloud-list':()=>execute(()=>run('list')),
+      'cloud-restore':el=>execute(()=>run('restore',false,el.dataset.path),true),
       'cloud-undo':()=>execute(async()=>{const data=await storage.get('cloudUndo');if(!data)throw Error('暂无还原点');await restore(validate(data));}),
       'cloud-cancel':()=>{cancel=true;status('正在取消…');},
       'cloud-auto-update':async el=>{state.updates=el.checked;await saveState();},
