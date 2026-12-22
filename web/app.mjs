@@ -43,6 +43,7 @@ const bookstore=createBookstore({recordDelete,storage,fetchPage,getCatalog,shell
     const rules=source.legado?.ruleContent;
     const online=onlineBookFromCatalog(info,existing,rules?{content:{legado:rules}}:source.selectors);
     online.bookSourceId=source.id;
+    if(!existing){online.offShelf=false;online.shelfChangedAt=Date.now();}
     await persist(online);
     if(existing)Object.assign(existing,online);else books.push(online);
     if(read)await openBook(online.id);else toast('\u5df2\u52a0\u5165\u4e66\u5e93\uff0c\u6253\u5f00\u540e\u6309\u7ae0\u5728\u7ebf\u52a0\u8f7d');
@@ -117,15 +118,18 @@ function shell(content){
 function heading(title,action=''){
   return `<div class="row between page-heading"><h1>${title}</h1>${action}</div>`;
 }
+const shelfBooks=()=>books.filter(book=>!book.offShelf);
 function readingStats(){
-  return `${books.length} 本书 · ${books.reduce((n,b)=>n+b.chapters.length,0)} 个章节 · 累计阅读 ${Math.floor(minutes/60)} 小时 ${minutes%60} 分钟`;
+  const shelf=shelfBooks();
+  return `${shelf.length} 本书 · ${shelf.reduce((n,b)=>n+b.chapters.length,0)} 个章节 · 累计阅读 ${Math.floor(minutes/60)} 小时 ${minutes%60} 分钟`;
 }
 function render(){if(active){renderReader();return;}if(page==='library')renderLibrary();else if(page==='store')bookstore.render();else if(page==='online')renderOnline();else if(page==='notes')renderNotes();else renderSettings();}
 function libraryCards(){
-  let list=books.filter(b=>(filter!=='favorites'||b.favorite)&&(filter!=='reading'||b.lastReadAt)&&(!query||`${b.title} ${b.author}`.toLowerCase().includes(query.toLowerCase())));
+  const shelf=shelfBooks();
+  let list=shelf.filter(b=>(filter!=='favorites'||b.favorite)&&(filter!=='reading'||b.lastReadAt)&&(!query||`${b.title} ${b.author}`.toLowerCase().includes(query.toLowerCase())));
   list.sort((a,b)=>sort==='title'?a.title.localeCompare(b.title,'zh-CN'):sort==='added'?b.createdAt-a.createdAt:(b.lastReadAt||b.createdAt)-(a.lastReadAt||a.createdAt));
-  if(!list.length)return `<div class="empty"><img src="./landscape.svg" alt=""><h2>${!books.length?'从第一本书开始':query?'没有找到这本书':filter==='favorites'?'还没有收藏':'还没有阅读记录'}</h2>
-    <p>${!books.length?'导入本地文件，或去书城搜索喜欢的作品。':query?'试试其他书名或作者。':filter==='favorites'?'在书籍菜单中选择「加入收藏」。':'打开一本书，开始阅读。'}</p>
+  if(!list.length)return `<div class="empty"><img src="./landscape.svg" alt=""><h2>${!shelf.length?'从第一本书开始':query?'没有找到这本书':filter==='favorites'?'还没有收藏':'还没有阅读记录'}</h2>
+    <p>${!shelf.length?'导入本地文件，或去书城搜索喜欢的作品。':query?'试试其他书名或作者。':filter==='favorites'?'在书籍菜单中选择「加入收藏」。':'打开一本书，开始阅读。'}</p>
     ${navButton('online','导入书籍')}${navButton('store','去书城找书 →','link-btn',null)}</div>`;
   const compact=searching||!!query;
   return `${compact?`<p class="muted">找到 ${list.length} 本书</p>`:''}
@@ -143,7 +147,7 @@ function libraryCards(){
     }).join('')}</div>`;
 }
 function renderLibrary(){
-  const recent=[...books].sort((a,b)=>(b.lastReadAt||0)-(a.lastReadAt||0))[0];
+  const recent=shelfBooks().sort((a,b)=>(b.lastReadAt||0)-(a.lastReadAt||0))[0];
   const percent=recent?bookProgress(recent):0;
   const hero=recent?`<section class="hero">
       ${cover(recent,books.indexOf(recent))}
@@ -159,7 +163,7 @@ function renderLibrary(){
       ${navButton('online','导入书籍','primary desktop')}
       ${btn('cancel-find','取消',null,'cancel link-btn')}</div>
     ${hero}
-    ${books.length?`<div class="row toolbar">
+    ${recent?`<div class="row toolbar">
         ${[['all','全部'],['reading','在读'],['favorites','收藏']].map(([id,t])=>btn('filter',t,null,'tab'+(filter===id?' active':''),`data-filter="${id}"`)).join('')}
         <div class="grow"></div>
         ${btn('sort-sheet',sorts.find(([k])=>sort===k)[1],'sort','sort','id="sort" aria-label="书架排序"')}

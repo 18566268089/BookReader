@@ -19,6 +19,21 @@ test('identical imports coalesce, latest reread wins, annotations and sources su
   assert.deepEqual(merged.books[0].position,b.position);assert.equal(merged.books[0].notes.length,1);
   assert.equal(merged.books[0].favorite,true);assert.equal(merged.bookSources.length,2);
 });
+test('latest shelf toggle syncs independently of reading progress and notes',async()=>{
+  const book={...sample(),online:true,sourceUrl:'https://reader.example/1/',lastReadAt:100,notes:[{id:'note',chapter:0,text:'摘录'}]};
+  const hidden={...book,offShelf:true,shelfChangedAt:20,lastReadAt:10,notes:[]};
+  const restored={...book,offShelf:false,shelfChangedAt:30};
+  const merge=async(a,b)=>{
+    const prep=x=>prepareLibrary({books:[x],bookSources:[]});
+    return mergeLibrary(await prep(a),await prep(b)).books[0];
+  };
+  for(const [a,b] of [[hidden,book],[book,hidden]]){
+    const result=await merge(a,b);
+    assert.equal(result.offShelf,true);assert.equal(result.notes.length,1);assert.equal(result.lastReadAt,100);
+    assert.ok(!(await merge(result,restored)).offShelf);
+    assert.ok(!(await merge(restored,result)).offShelf);
+  }
+});
 test('online chapters use URLs to remap positions, notes and bookmarks without erasing cached text',async()=>{
   const a=sample(),b=sample();
   for(const x of [a,b]){x.sourceUrl='https://a.example/';x.chapters.forEach((c,i)=>c.url=x.sourceUrl+i);}

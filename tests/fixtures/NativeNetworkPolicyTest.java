@@ -1,5 +1,6 @@
 import com.bookreader.shiye.NetworkRetryPolicy;
 import com.bookreader.shiye.SearchForm;
+import com.bookreader.shiye.SourceAddressPolicy;
 import java.io.*;
 import java.net.*;
 import javax.net.ssl.*;
@@ -14,6 +15,18 @@ public class NativeNetworkPolicyTest {
         public void connect(){}
     }
     public static void main(String[] args) throws Exception {
+        InetAddress fake=InetAddress.getByName("198.18.0.46");
+        for(String host:new String[]{"www.sudugu.cc","sudugu.cc","www.bqquge.org","bqquge.org"})
+            SourceAddressPolicy.check(new URL("https://"+host+"/modules/article/search.php"),new InetAddress[]{fake});
+        for(String target:new String[]{"http://www.sudugu.cc/","https://sudugu.cc:80/","https://sudugu.cc.example/","https://198.18.0.46/"}){
+            try{SourceAddressPolicy.check(new URL(target),new InetAddress[]{fake});throw new AssertionError("Unexpected proxy target");}
+            catch(IOException expected){}
+        }
+        for(String local:new String[]{"127.0.0.1","10.1.2.3","192.168.0.1","::1","fc00::1"}){
+            try{SourceAddressPolicy.check(new URL("https://www.sudugu.cc/"),new InetAddress[]{fake,InetAddress.getByName(local)});
+                throw new AssertionError("Mixed private DNS answer");}
+            catch(IOException expected){}
+        }
         String query="searchkey=%E4%B9%A6&searchtype=title";
         SearchForm form=new SearchForm("https://books.example/",query);
         Capture search=new Capture("https://books.example/find");

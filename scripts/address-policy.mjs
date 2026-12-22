@@ -2,7 +2,7 @@ import net from 'node:net';
 
 // These are explicitly supplied book sources. Only hostname-based HTTPS requests
 // may use a proxy's synthetic benchmark address; direct IP input stays blocked.
-const fakeIpSources=new Set(['bqquge.org','www.bqquge.org']);
+const fakeIpSources=new Set(['bqquge.org','www.bqquge.org','sudugu.cc','www.sudugu.cc']);
 
 export function isFakeIpAddress(address) {
   if(net.isIP(address)!==4)return false;
@@ -40,7 +40,7 @@ function blockedAddress(host,addresses) {
 
 export function selectResolvedAddress(url,addresses) {
   const host=url.hostname.replace(/^\[|\]$/g,'').toLowerCase();
-  const proxyCompatible=url.protocol==='https:'&&fakeIpSources.has(host);
+  const proxyCompatible=url.protocol==='https:'&&!url.port&&fakeIpSources.has(host);
   if(!addresses.length||addresses.some(a=>!isPublicAddress(a.address)&&!(proxyCompatible&&isFakeIpAddress(a.address)))){
     throw blockedAddress(host,addresses.map(a=>a.address));
   }

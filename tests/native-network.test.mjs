@@ -35,6 +35,7 @@ test('native Android retry policy retries transport errors and preserves certifi
     const compile=spawnSync(path.join(jdk,'javac'+ext),['-encoding','UTF-8','-d',output,
       path.join(root,'android/app/src/main/java/com/bookreader/shiye/NetworkRetryPolicy.java'),
       path.join(root,'android/app/src/main/java/com/bookreader/shiye/SearchForm.java'),
+      path.join(root,'android/app/src/main/java/com/bookreader/shiye/SourceAddressPolicy.java'),
       path.join(root,'tests/fixtures/NativeNetworkPolicyTest.java')],{encoding:'utf8'});
     assert.equal(compile.status,0,compile.stderr);
     const run=spawnSync(path.join(jdk,'java'+ext),['-cp',output,'NativeNetworkPolicyTest'],{encoding:'utf8'});

@@ -45,14 +45,16 @@ export function createBookstore({storage,getBooks=()=>[],fetchPage,getCatalog,sh
       ${sources.length?button('manage','管理书源','','primary'):button('add','添加书源','','primary')}<div class="mobile">${importButton}</div></div>`;
     if(!keyword)return `<div class="recent"><div class="row between"><h3>最近搜索</h3>${recent.length?ib('store-clear','清空最近搜索','trash'):''}</div>
       <div class="row wrap">${recent.map((s,i)=>button('recent',e(s),`data-index="${i}"`)).join('')||'<small>输入书名或作者，开始搜索。</small>'}</div></div>`;
-    const shelf=new Set(getBooks().map(book=>book.sourceUrl));
+    const shelf=new Set(getBooks().filter(book=>!book.offShelf).map(book=>book.sourceUrl));
     return `<section><div class="row between store-results-head"><h3>${busy?'正在搜索…':`搜索结果 · ${results.length} 本`}</h3>
       ${button('status',`书源搜索状态 · ${statuses.length||sources.filter(s=>s.enabled).length}${icon('down')}`,'aria-haspopup="dialog"','store-status')}</div>
       ${results.map(book=>{
         const key=book.sourceId+':'+book.url,added=shelf.has(book.url),pending=importing.has(book.url);
         const attrs=`data-source="${book.sourceId}" data-url="${e(book.url)}"`;
-        const add=added?button('import',icon('check')+'已在书架',attrs+' disabled'):
-          button('import',pending?'正在解析…':'加入书架',attrs+(pending?' disabled':''));
+        const label=added?'已在书架':'加入书架';
+        const add=button('import',icon(pending?'clock':added?'check':'plus')+label,
+          `${attrs} aria-pressed="${added}" title="${added?'移出书架':'加入书架'}" ${pending?'disabled aria-busy="true"':''}`,
+          'secondary shelf-toggle');
         return `<article class="store-book">${cover(book)}<div class="grow"><h3>${e(book.title)}</h3><p class="help">${e(book.author||'作者待目录解析')} · ${e(book.sourceName)}</p>${importErrors.has(key)?`<p class="error-text small">${e(importErrors.get(key))}</p>`:''}</div><div class="row wrap">${add}${button('read','在线阅读',attrs+(pending?' disabled':''),'primary')}</div></article>`;}).join('')}
       ${!busy&&!results.length?'<p class="help">暂无匹配结果。可换个关键词，或编辑书源的搜索入口及结果选择器。</p>':''}</section>`;
   }
@@ -108,10 +110,19 @@ export function createBookstore({storage,getBooks=()=>[],fetchPage,getCatalog,sh
   async function importBook(el,read){
     const source=sources.find(s=>s.id===el.dataset.source),book=results.find(b=>b.sourceId===el.dataset.source&&b.url===el.dataset.url);
     if(!source||!book||importing.has(book.url))return;
-    if(!read&&getBooks().some(b=>b.sourceUrl===book.url))return;
+    const existing=getBooks().find(b=>b.sourceUrl===book.url);
+    const remove=el.getAttribute?.('aria-pressed')==='true';
+    if(!read&&remove!==!!(existing&&!existing.offShelf))return;
     const key=source.id+':'+book.url;
     importing.add(book.url);importErrors.delete(key);updateResults();
     try{
+      if(!read&&existing){
+        const change={offShelf:remove,shelfChangedAt:Date.now()};
+        await storage.save({...existing,...change});
+        Object.assign(existing,change);
+        toast(remove?'已移出书架，保留阅读记录':'已加入书架');
+        return;
+      }
       const pages=searchPages;
       const fetchCached=url=>pages.fetch(url,fetchPage);
       const catalog=source.legado?await legadoCatalog(fetchCached,book,source):await getCatalog(fetchCached,book.url,source.selectors.catalog);

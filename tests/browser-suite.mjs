@@ -140,9 +140,15 @@ try{
       document.querySelector('#store-query').value='长河';click('[data-action="store-search"]');await ready('.store-book');
       assert(document.querySelector('.store-book').textContent.includes('远山'));
       const addButton=()=>document.querySelector('.store-book [data-action="store-import"]');
-      const onShelf=()=>addButton()?.disabled&&addButton().textContent.includes('已在书架');
-      assert(addButton().textContent==='加入书架'&&!addButton().disabled);
+      const onShelf=()=>addButton()?.getAttribute('aria-pressed')==='true'&&!addButton().disabled&&addButton().textContent==='已在书架';
+      const offShelf=()=>addButton()?.getAttribute('aria-pressed')==='false'&&!addButton().disabled&&addButton().textContent==='加入书架';
+      const positions=()=>JSON.stringify([addButton(),document.querySelector('.store-book [data-action="store-read"]')].map(b=>{
+        const {x,y,width,height}=b.getBoundingClientRect();return [x,y,width,height];
+      }));
+      assert(offShelf()&&addButton().querySelector('.ico.plus'));
+      const before=positions();
       addButton().click();await until(onShelf);
+      assert(addButton().querySelector('.ico.check')&&positions()===before,'shelf toggle moved actions');
       const saved=(await storage.all()).find(b=>b.sourceUrl===site+'book');
       assert(saved.title==='长河','word-count badge leaked into saved title');
       const previousButton=addButton();
@@ -156,6 +162,19 @@ try{
       assert(book.id===saved.id&&book.title==='长河');
       assert((await storage.all()).filter(b=>b.sourceUrl===site+'book').length===1);
       assert(book.chapters.every(c=>c.text)&&book.onlineSelectors.content.legado.content==='id.content@html');
+      const inLibrary='[data-action="book-menu"][data-id="'+book.id+'"]';
+      click('.nav-item[data-page="store"]');await until(onShelf);
+      const added=positions();
+      addButton().click();await until(offShelf);
+      assert(positions()===added&&addButton().querySelector('.ico.plus'),'remove shifted actions');
+      assert(!document.querySelector('#dialog').open);
+      click('.nav-item[data-page="library"]');await ready('.library');
+      assert(!document.querySelector(inLibrary)&&!document.querySelector('.hero [data-id="'+book.id+'"]'),'removed book still on shelf');
+      click('.nav-item[data-page="store"]');await until(offShelf);
+      addButton().click();await until(onShelf);
+      const restored=(await storage.all()).find(b=>b.id===book.id);
+      assert(!restored.offShelf&&restored.position.chapter===book.position.chapter&&restored.chapters.every(c=>c.text),'restore lost progress or cache');
+      click('.nav-item[data-page="library"]');await ready(inLibrary);
       click('[data-action="book-menu"][data-id="'+book.id+'"]');await ready('#dialog[open] [data-action="delete-book"]');
       click('[data-action="delete-book"]');await ready('[data-action="confirm-delete"]');click('[data-action="confirm-delete"]');
       await until(()=>!document.querySelector('.book-card [data-id="'+book.id+'"]'));

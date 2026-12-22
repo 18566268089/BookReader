@@ -141,6 +141,9 @@ details{margin-top:10px}
 .store-book{display:grid;grid-template-columns:90px 1fr auto;gap:24px;align-items:center;padding:27px 0}
 .store-book .cover{width:100%}.store-book h3{font-size:22px}
 .store-book .help{margin-bottom:0}
+.store-book .shelf-toggle{width:9.5em;gap:6px;white-space:nowrap}
+.store-book .shelf-toggle .ico{width:1.25em;height:1.25em}
+.store-book .shelf-toggle[aria-pressed=true]{color:var(--green);background:var(--tint);border-color:var(--tint)}
 html:has(#store-results){scrollbar-gutter:stable}
 .store-results-head{min-height:52px;gap:6px}
 .store-status{display:flex;align-items:center;gap:5px;min-height:44px;color:var(--green);font-size:13px;font-weight:600;flex:none}
@@ -398,6 +401,7 @@ body:has(dialog[open]),body.is-reading{overflow:hidden}
   .store-book .primary,.store-book .secondary{min-height:38px;padding:7px 12px;font-size:13px}
   .store-book h3{font-size:19px}
   .store-book>.row{gap:8px}
+  .store-book .shelf-toggle{width:8em}
   .pref-links>div:not(.mobile){border-radius:17px;margin-bottom:21px}
   .pref-links h3{margin:25px 0 10px}
   .pref-links .selected{background:none}

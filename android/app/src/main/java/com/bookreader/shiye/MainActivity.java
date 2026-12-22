@@ -295,21 +295,7 @@ public class MainActivity extends Activity {
         if(redirects>5)throw new IOException("网站重定向过多");URL url=new URL(raw);
         if(!url.getProtocol().equals("https")&&!url.getProtocol().equals("http"))throw new IOException("只支持 HTTP / HTTPS");
         if(url.getUserInfo()!=null||(url.getPort()!=-1&&url.getPort()!=80&&url.getPort()!=443))throw new IOException("网址端口或认证信息不受支持");
-        String host=url.getHost().toLowerCase(Locale.ROOT);
-        boolean proxyCompatible="https".equals(url.getProtocol())&&("www.bqquge.org".equals(host)||"bqquge.org".equals(host));
-        for(InetAddress a:InetAddress.getAllByName(url.getHost())){
-            String blocked="不允许抓取本机或内网地址（"+host+" → "+a.getHostAddress()+"）";
-            if(a.isAnyLocalAddress()||a.isLoopbackAddress()||a.isLinkLocalAddress()||a.isSiteLocalAddress()||a.isMulticastAddress())throw new IOException(blocked);
-            byte[] b=a.getAddress();
-            if(b.length==4){
-                int x=b[0]&255,y=b[1]&255,z=b[2]&255;
-                boolean fake=x==198&&(y==18||y==19);
-                if(x==0||x>=224||(x==100&&y>=64&&y<=127)||(x==192&&y==0&&(z==0||z==2))||(x==198&&y==51&&z==100)||(x==203&&y==0&&z==113)||(fake&&!proxyCompatible))throw new IOException(blocked);
-            }else{
-                int x=b[0]&255,y=b[1]&255,z=b[2]&255,w=b[3]&255;
-                if((x&0xe0)!=0x20||(x==0x20&&y==0x02)||(x==0x20&&y==0x01&&((z==0xdb&&w==0xb8)||(z==0&&w==0))))throw new IOException(blocked);
-            }
-        }
+        SourceAddressPolicy.check(url,InetAddress.getAllByName(url.getHost()));
         long remaining=deadline-android.os.SystemClock.elapsedRealtime();
         if(remaining<=0)throw new SocketTimeoutException("Request deadline exceeded");
         HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout((int)Math.min(10000,remaining));c.setReadTimeout((int)Math.min(10000,remaining));c.setInstanceFollowRedirects(false);

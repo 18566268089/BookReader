@@ -44,6 +44,12 @@ function combine(left,right){
   const meta={...a,createdAt:Math.max(time(a.createdAt),time(b.createdAt)),position:remap(last,last.meta.position),lastReadAt:time(last.meta.lastReadAt),
     favorite:a.favorite||b.favorite,favoriteAt:Math.max(time(a.favoriteAt),time(b.favoriteAt)),bookmarks:union('bookmarks'),notes:union('notes'),
     updatedAt:Math.max(time(a.updatedAt),time(b.updatedAt))};
+  // A reading update must not undo a later explicit bookshelf toggle.
+  if(time(b.shelfChangedAt)>time(a.shelfChangedAt)||
+     (time(b.shelfChangedAt)===time(a.shelfChangedAt)&&b.offShelf&&!a.offShelf)){
+    meta.shelfChangedAt=b.shelfChangedAt;
+    meta.offShelf=!!b.offShelf;
+  }
   if(!b.cloudHash){delete meta.cloudHash;delete meta.cloudBody;}
   else if(a.cloudHash&&b.cloudBody)meta.cloudBody=b.cloudBody;
   if(b.online&&!a.online){meta.online=true;meta.onlineSelectors=b.onlineSelectors;}

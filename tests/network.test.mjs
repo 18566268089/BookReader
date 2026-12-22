@@ -94,6 +94,19 @@ test('HTTPS fetch succeeds with synthetic DNS while preserving original host and
   assert.equal(calls[0].options.servername,undefined);
 });
 
+test('Sudugu search and directory accept proxy DNS only for exact HTTPS hosts',async()=>{
+  const start='https://www.sudugu.cc/modules/article/search.php?searchkey=abc&action=login&searchtype=articlename';
+  const dnsAnswers={'www.sudugu.cc':['198.18.0.46'],'sudugu.cc':['198.19.2.3']};
+  const {fetchPage,calls}=mockFetcher({dnsAnswers,responses:{[start]:{status:302,location:'https://sudugu.cc/191/'}}});
+  assert.equal((await fetchPage(start)).url,'https://sudugu.cc/191/');
+  assert.equal(calls[0].selected[0].address,'198.18.0.46');
+  assert.ok(calls.every(c=>c.options.rejectUnauthorized!==false));
+  const fake=record('198.18.0.46');
+  for(const u of ['http://www.sudugu.cc/','https://sudugu.cc:80/','https://www.sudugu.cc.example/','https://198.18.0.46/'])
+    assert.throws(()=>selectResolvedAddress(new URL(u),[fake]),/内网/);
+  assert.throws(()=>selectResolvedAddress(new URL(start),[fake,record('192.168.1.1')]),/内网/);
+});
+
 test('redirects revalidate destination hosts and protocols',async()=>{
   const {fetchPage,calls}=mockFetcher({dnsAnswers:{'www.bqquge.org':['198.18.7.42'],'other.invalid':['198.18.7.43']},responses:{[source.href]:{status:302,location:'https://other.invalid/chapter'}}});
   await assert.rejects(()=>fetchPage(source.href),error=>error.code==='ERR_RESTRICTED_ADDRESS');assert.equal(calls.length,2);
