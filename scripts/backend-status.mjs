@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 
-export const runtimeFiles=['scripts/server.mjs','scripts/http-handler.mjs','scripts/network.mjs','scripts/address-policy.mjs','scripts/backend-status.mjs','scripts/restart-service.mjs','scripts/launch.mjs','web/core.mjs','web/backend-check.mjs'];
+export const runtimeFiles=['scripts/server.mjs','scripts/http-handler.mjs','scripts/lan-transport.mjs','scripts/github.mjs','scripts/windows-update.mjs','web/release.mjs','scripts/network.mjs','scripts/address-policy.mjs','scripts/backend-status.mjs','scripts/restart-service.mjs','scripts/launch.mjs','web/core.mjs','web/backend-check.mjs'];
 export async function backendBuild(projectRoot){
   const hash=createHash('sha256');
   for(const file of runtimeFiles){hash.update(file);hash.update(await fs.readFile(path.join(projectRoot,file)));}

@@ -14,6 +14,10 @@ import {PRESET_URL,getCatalog,getChapter} from './scraper.mjs';
 import {mergeDownloadedBook,downloadSummary,selectedDownloadChapters} from './download-library.mjs';
 import {runDownloadQueue} from './download-queue.mjs';
 import {TaskNotice} from './task-notice.mjs';
+import {cloudControls} from './cloud-controls.mjs';
+import {bookKey,combineDeletes} from './deletions.mjs';
+import {version} from './release.mjs';
+import {createLanSync} from './lan-sync.mjs';
 
 const paths={book:'M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4z M12 6v15',shelf:'M4 4v16M9 6v14M14 3v17M17 5l4 14M2 21h20',link:'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',note:'M5 3h14v18H5zM8 8h8M8 12h8M8 16h5',settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z',plus:'M12 5v14M5 12h14',search:'M21 21l-5-5M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14',arrow:'M5 12h14M14 7l5 5-5 5',back:'M19 12H5M10 7l-5 5 5 5',close:'M6 6l12 12M18 6 6 18',more:'M5 12h.01M12 12h.01M19 12h.01',download:'M12 3v12M7 10l5 5 5-5M4 16v5h16v-5',star:'m12 3 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',bookmark:'M6 3h12v18l-6-4-6 4z',list:'M8 5h13M8 12h13M8 19h13M3 5h.01M3 12h.01M3 19h.01',sun:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2',audio:'M4 9h4l5-5v16l-5-5H4zM17 8q5 4 0 8M19 4q9 8 0 16',full:'M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5',trash:'M3 6h18M8 6V3h8v3M6 6l1 15h10l1-15M10 10v7M14 10v7',leaf:'M20 3Q2 1 4 16q8 10 16-13ZM4 20 15 9',check:'m5 12 4 4L19 6',clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2'};
 const icon=(name)=>`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]||paths.book}"/></svg>`;
@@ -27,7 +31,12 @@ let minutes=0,catalogBusy=false;
 let jobPromise=null,publishChain=Promise.resolve(),lastBookWrite=0;
 const taskNotice=new TaskNotice({onChange:()=>renderTaskbar()});
 const current=()=>books.find(b=>b.id===active);
-const bookstore=createBookstore({storage,fetchPage,getCatalog,shell,heading,showDialog,closeDialog,toast,
+let deleted={};
+async function recordDelete(key){
+  if(!cloud.deletes)return;
+  deleted=combineDeletes(deleted,{[key]:Date.now()});await storage.set('deleted',deleted);
+}
+const bookstore=createBookstore({recordDelete,storage,fetchPage,getCatalog,shell,heading,showDialog,closeDialog,toast,
   isVisible:()=>page==='store'&&!active,
   onImport:async(info,source,read)=>{
     const existing=books.find(b=>b.sourceUrl===info.sourceUrl);
@@ -37,6 +46,28 @@ const bookstore=createBookstore({storage,fetchPage,getCatalog,shell,heading,show
     const book=existing||online;await persist(book);
     if(read)await openBook(book.id);else toast('\u5df2\u52a0\u5165\u4e66\u5e93\uff0c\u6253\u5f00\u540e\u6309\u7ae0\u5728\u7ebf\u52a0\u8f7d');
   }
+});
+const syncIdle=()=>!active&&!jobBusy&&!jobPromise&&!dialog.open&&(page==='library'||page==='settings');
+const sameData=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const snapshot=()=>structuredClone({version:1,books,bookSources:bookstore.sources,deleted});
+async function applyLibrary(data,original,replace=false){
+    if(!syncIdle()||!sameData(original.bookSources,bookstore.sources)||original.books.length!==books.length||
+      books.some((b,i)=>!sameData(b,original.books[i])))throw Error('本地书库发生变化，请重新同步');
+    const changed=data.books.filter((b,i)=>!sameData(b,books[i]));
+    const ids=new Set(data.books.map(b=>b.id)),remove=books.filter(b=>!ids.has(b.id)).map(b=>b.id);
+    const clearDraft=replace||remove.includes(draft?.bookId);
+    if(!replace&&!remove.length&&!changed.length&&sameData(data.bookSources,bookstore.sources)&&sameData(data.deleted||deleted,deleted))return;
+    app.inert=true;
+    try{
+      await storage.syncLibrary({books:changed,bookSources:data.bookSources,deleted:data.deleted,remove,clearDraft});
+      if(clearDraft){draft=null;taskNotice.hide();}
+      deleted=data.deleted||deleted;books=data.books;await bookstore.load();render();
+    }finally{app.inert=false;}
+}
+const cloud=cloudControls({idle:()=>syncIdle()&&!lan.busy,library:snapshot,apply:applyLibrary,validate:validateBackup,toast});
+const lan=createLanSync({
+  idle:()=>syncIdle()&&!cloud.busy,atSettings:()=>page==='settings',showDialog,closeDialog,dialog,toast,validate:validateBackup,
+  snapshot:()=>({...snapshot(),syncDeletes:cloud.deletes}),apply:applyLibrary
 });
 function toast(message){const el=document.querySelector('#toast');el.textContent=message;el.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('visible'),4000);}
 function showDialog(title,body,actions=''){stopSpeech();dialog.dataset.kind='';dialog.innerHTML=`<div class="row between dialog-head"><h2>${e(title)}</h2>${ib('close-dialog','关闭','close')}</div>${body}${actions?`<div class="dialog-actions">${actions}</div>`:''}`;if(!dialog.open)dialog.showModal();}
@@ -48,7 +79,7 @@ function shell(content){
   if(window.BookReaderNative&&isFullscreen())setFullscreen(false).catch(report);
   document.body.classList.remove('is-reading','is-immersive');
   const navs=[['store','\u4e66\u57ce','book',''],['library','我的书架','shelf',books.length],['online','链接导入','link',''],['notes','书签与笔记','note',''],['settings','偏好设置','settings','']];
-  app.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><img src="./icon.svg" alt=""> <div>拾页<span class="brand-sub">A LITTLE TIME TO READ</span></div></div>${navs.map(([id,label,ico,n])=>`<button class="nav-item ${page===id?'active':''}" data-action="nav" data-page="${id}">${icon(ico)}<span>${label}</span><span class="nav-count">${n}</span></button>`).join('')}<div class="sidebar-bottom"><div class="seed">${icon('leaf')} 每一页，都是新的抵达。</div>拾页 BOOKREADER · 0.1.0<br>本地保存 · 离线阅读</div></aside><main class="main"><div class="topbar row between"><div class="breadcrumb">个人阅读空间 <span>/</span> ${navs.find(n=>n[0]===page)?.[1]}</div><div class="mobile-brand"><img src="./icon.svg" alt="">拾页</div><div class="local-badge"><i class="dot"></i>${window.BookReaderNative?'Android 本地书库':'本地书库'}</div></div>${content}</main></div>`;
+  app.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><img src="./icon.svg" alt=""> <div>拾页<span class="brand-sub">A LITTLE TIME TO READ</span></div></div>${navs.map(([id,label,ico,n])=>`<button class="nav-item ${page===id?'active':''}" data-action="nav" data-page="${id}">${icon(ico)}<span>${label}</span><span class="nav-count">${n}</span></button>`).join('')}<div class="sidebar-bottom"><div class="seed">${icon('leaf')} 每一页，都是新的抵达。</div>拾页 BOOKREADER · ${version}<br>本地保存 · 离线阅读</div></aside><main class="main"><div class="topbar row between"><div class="breadcrumb">个人阅读空间 <span>/</span> ${navs.find(n=>n[0]===page)?.[1]}</div><div class="mobile-brand"><img src="./icon.svg" alt="">拾页</div><div class="local-badge"><i class="dot"></i>${window.BookReaderNative?'Android 本地书库':'本地书库'}</div></div>${content}</main></div>`;
   renderTaskbar();
 }
 function heading(title,subtitle,action=''){return `<div class="row between page-heading"><div><div class="eyebrow">YOUR QUIET CORNER</div><h1>${title}</h1><p>${subtitle}</p></div>${action}</div>`;}
@@ -56,7 +87,7 @@ function render(){if(active){renderReader();return;}if(page==='library')renderLi
 function libraryCards(){
   let list=books.filter(b=>(filter!=='favorites'||b.favorite)&&(filter!=='reading'||b.lastReadAt)&&(!query||`${b.title} ${b.author}`.toLowerCase().includes(query.toLowerCase())));
   list.sort((a,b)=>sort==='title'?a.title.localeCompare(b.title,'zh-CN'):sort==='added'?b.createdAt-a.createdAt:(b.lastReadAt||b.createdAt)-(a.lastReadAt||a.createdAt));
-  return list.length?`<div class="book-grid">${list.map(b=>`<article class="book-card"><button class="cover-button" data-action="read" data-id="${b.id}" aria-label="阅读 ${e(b.title)}">${cover(b,books.indexOf(b))}</button><span class="book-title">${e(b.title)}</span><div class="book-meta">${e(b.author)}${b.favorite?' · 已收藏':''}</div><button class="icon-btn book-menu" data-action="book-menu" data-id="${b.id}" title="书籍操作" aria-label="书籍操作">${icon('more')}</button><div class="progress-line"><i style="width:${bookProgress(b)}%"></i></div><div class="book-status">${b.online?'\u5728\u7ebf \u00b7 ':''}${b.lastReadAt?`已读 ${bookProgress(b)}%`:'尚未开始'} <span style="float:right">${b.chapters.length} 章</span></div></article>`).join('')}</div>`:`<div class="empty">${icon('book')}<h2>${query?'没有找到这本书':'给书架添一本好书'}</h2><p>${query?'试试其他书名或作者。':'导入 TXT、EPUB，或通过小说目录链接添加书籍。'}</p>${btn('import','导入书籍','plus','primary')}</div>`;
+  return list.length?`<div class="book-grid">${list.map(b=>`<article class="book-card"><button class="cover-button" data-action="read" data-id="${b.id}" aria-label="阅读 ${e(b.title)}">${cover(b,books.indexOf(b))}</button><span class="book-title">${e(b.title)}</span><div class="book-meta">${e(b.author)}${b.favorite?' · 已收藏':''}</div><button class="icon-btn book-menu" data-action="book-menu" data-id="${b.id}" title="书籍操作" aria-label="书籍操作">${icon('more')}</button><div class="progress-line"><i style="width:${bookProgress(b)}%"></i></div><div class="book-status">${b.cloudHash?(b.cloudBody?'云端 · ':'待导入 · '):b.online?'\u5728\u7ebf \u00b7 ':''}${b.lastReadAt?`已读 ${bookProgress(b)}%`:'尚未开始'} <span style="float:right">${b.chapters.length} 章</span></div></article>`).join('')}</div>`:`<div class="empty">${icon('book')}<h2>${query?'没有找到这本书':'给书架添一本好书'}</h2><p>${query?'试试其他书名或作者。':'导入 TXT、EPUB，或通过小说目录链接添加书籍。'}</p>${btn('import','导入书籍','plus','primary')}</div>`;
 }
 function renderLibrary(){
   const recent=[...books].sort((a,b)=>(b.lastReadAt||0)-(a.lastReadAt||0))[0];
@@ -102,8 +133,11 @@ function updateReaderDownload(){
   const book=current();if(!book)return;
   const meta=document.querySelector('#reader-chapter-meta');if(meta)meta.textContent=`${book.position.chapter+1} / ${book.chapters.length} · ${book.author}`;
   const number=document.querySelector('#reader-chapter-number');if(number)number.textContent=`${book.position.chapter+1} / ${book.chapters.length} 章`;
-  const next=document.querySelector('[data-action="next-chapter"]');
-  if(next){next.disabled=book.position.chapter>=book.chapters.length-1;next.innerHTML=(next.disabled?(jobBusy&&draft?.bookId===book.id?'下一章抓取中…':'已是最后一章'):'下一章')+icon('arrow');}
+  const atEnd=book.position.chapter>=book.chapters.length-1;
+  const footerNext=document.querySelector('.reader-foot [data-action="next-chapter"]');
+  if(footerNext)footerNext.disabled=atEnd;
+  const next=document.querySelector('.reader-end [data-action="next-chapter"]');
+  if(next){next.disabled=atEnd;next.innerHTML=(next.disabled?(jobBusy&&draft?.bookId===book.id?'下一章抓取中…':'已是最后一章'):'下一章')+icon('arrow');}
   const progress=document.querySelector('#progress-label');if(progress)progress.textContent=`已读 ${bookProgress(book)}%`;
   if(dialog.open&&dialog.dataset.kind==='toc'){
     const list=dialog.querySelector('.dialog-list'),version=book.chapters.length+':'+book.position.chapter+':'+book.chapters.filter(isChapterLoaded).length;
@@ -134,7 +168,7 @@ function renderNotes(){
   shell(heading('留住读到的瞬间',`${marks.length} 个书签，${notes.length} 条笔记。`)+`<section class="panel"><h2>${icon('bookmark')} 我的书签</h2>${marks.length?marks.map(m=>`<div class="list-row"><button class="grow" data-action="jump-mark" data-id="${m.b.id}" data-mark="${m.id}">${e(m.b.title)} · ${e(m.title)}<br><small>${new Date(m.createdAt).toLocaleDateString('zh-CN')}</small></button>${ib('delete-mark','删除书签','trash',`data-id="${m.b.id}" data-mark="${m.id}"`)}</div>`).join(''):'<p>阅读时点击书签图标，记下当前的位置。</p>'}</section><section class="panel"><h2>${icon('note')} 阅读笔记</h2>${notes.length?notes.sort((a,b)=>b.createdAt-a.createdAt).map(n=>`<div class="list-row"><div class="grow"><small>${e(n.b.title)} · ${e(n.b.chapters[n.chapter]?.title||'正文')}</small>${n.quote?`<div class="note-quote">${e(n.quote)}</div>`:''}<div style="white-space:pre-wrap">${e(n.text)}</div></div>${ib('jump-note','返回原文','arrow',`data-id="${n.b.id}" data-note="${n.id}"`)}${ib('delete-note','删除笔记','trash',`data-id="${n.b.id}" data-note="${n.id}"`)}</div>`).join(''):'<p>阅读时选中文字，再点击笔记图标，即可保存摘录与想法。</p>'}</section>`);
 }
 function readingOptions(){return `<div class="settings-grid"><div><label for="font-size">字号 <span id="font-size-value">${settings.fontSize}</span></label><input id="font-size" data-setting="fontSize" type="range" min="14" max="36" value="${settings.fontSize}"></div><div><label for="line-height">行距</label><select id="line-height" data-setting="lineHeight">${[1.5,1.75,1.95,2.2,2.5].map(n=>`<option ${Number(settings.lineHeight)===n?'selected':''}>${n}</option>`).join('')}</select></div><div><label for="theme">阅读背景</label><select id="theme" data-setting="theme">${[['paper','暖纸'],['light','清白'],['green','青苔'],['dark','夜读']].map(([v,t])=>`<option value="${v}" ${settings.theme===v?'selected':''}>${t}</option>`).join('')}</select></div><div><label for="font">阅读字体</label><select id="font" data-setting="font"><option value="serif" ${settings.font==='serif'?'selected':''}>宋体 / 衬线</option><option value="sans" ${settings.font==='sans'?'selected':''}>黑体 / 无衬线</option></select></div><div><label for="mode">翻页方式</label><select id="mode" data-setting="mode"><option value="scroll" ${settings.mode==='scroll'?'selected':''}>连续滚动</option><option value="page" ${settings.mode==='page'?'selected':''}>整屏翻页（左右滑动 / 点击两侧）</option></select></div><div><label for="read-width">阅读宽度</label><select id="read-width" data-setting="width">${[600,760,900,1100].map(v=>`<option ${Number(settings.width)===v?'selected':''}>${v}</option>`).join('')}</select></div><div><label for="brightness">页面亮度</label><input id="brightness" data-setting="brightness" type="range" min="45" max="100" value="${settings.brightness}"></div><div><label for="tts-rate">朗读语速</label><select id="tts-rate" data-setting="ttsRate">${[0.75,1,1.25,1.5,2].map(v=>`<option ${Number(settings.ttsRate)===v?'selected':''}>${v}</option>`).join('')}</select></div></div>`;}
-function renderSettings(){shell(heading('让阅读更合心意','调整你的阅读空间，照顾每一次沉浸。')+`<section class="panel"><h2>阅读偏好</h2>${readingOptions()}</section><section class="panel"><h2>书库与数据</h2><div class="setting-group row between wrap"><div><h3>完整备份</h3><p>包含正文、进度、书签、笔记和偏好设置。备份文件可跨设备手动恢复。</p></div>${btn('backup','导出备份','download')}</div><div class="setting-group row between wrap"><div><h3>恢复备份</h3><p>按书籍 ID 合并；相同 ID 的书籍使用备份内容。</p></div>${btn('restore','导入备份','plus')}</div><div class="setting-group"><h3>本地阅读记录</h3><p>${books.length} 本书 · ${books.reduce((n,b)=>n+b.chapters.length,0)} 个章节 · 累计阅读约 ${minutes} 分钟</p><p>书籍保存在当前应用或浏览器内。清除应用数据、浏览器网站数据或更换浏览器会影响书库，请定期备份。</p></div></section><section class="panel"><h2>关于拾页</h2><p>Windows / Android · 版本 0.1.0<br>支持 TXT（UTF-8 / UTF-16 / GB18030）与文字 EPUB。图片、复杂排版、DRM、PDF 暂不支持。朗读取决于设备可用的语音引擎。</p></section>`);}
+function renderSettings(){shell(heading('让阅读更合心意','调整你的阅读空间，照顾每一次沉浸。')+`<section class="panel"><h2>阅读偏好</h2>${readingOptions()}</section><section class="panel"><h2>书库与数据</h2>${lan.html()}${cloud.html()}<div class="setting-group row between wrap"><div><h3>完整备份</h3><p>包含正文、进度、书签、笔记和偏好设置。备份文件可跨设备手动恢复。</p></div>${btn('backup','导出备份','download')}</div><div class="setting-group row between wrap"><div><h3>恢复备份</h3><p>按书籍 ID 合并；相同 ID 的书籍使用备份内容。</p></div>${btn('restore','导入备份','plus')}</div><div class="setting-group"><h3>本地阅读记录</h3><p>${books.length} 本书 · ${books.reduce((n,b)=>n+b.chapters.length,0)} 个章节 · 累计阅读约 ${minutes} 分钟</p><p>书籍保存在当前应用或浏览器内。清除应用数据、浏览器网站数据或更换浏览器会影响书库，请定期备份。</p></div></section>${cloud.updates()}<section class="panel"><h2>关于拾页</h2><p>Windows / Android · 版本 ${version}<br>支持 TXT（UTF-8 / UTF-16 / GB18030）与文字 EPUB。图片、复杂排版、DRM、PDF 暂不支持。朗读取决于设备可用的语音引擎。</p></section>`);lan.refresh();cloud.refresh();}
 function applyReaderSettings(){const el=document.querySelector('.reader');if(!el)return;el.dataset.mode=settings.mode;const themes={paper:['#f8f4e9','#383d34'],light:['#fffefa','#303930'],green:['#e4ecde','#344a37'],dark:['#202723','#c0c8b9']};const [bg,ink]=themes[settings.theme]||themes.paper;el.style.cssText=`--read-bg:${bg};--read-ink:${ink};--read-size:${settings.fontSize}px;--read-line:${settings.lineHeight};--read-width:${settings.width}px;--read-font:${settings.font==='sans'?'"Microsoft YaHei",system-ui':'ReadingSerif,"SimSun"'};--brightness:${settings.brightness/100}`;}
 let pagination=null,readerResizeObserver=null,chapterTurning=false;
 let chapterLoad=null,readerNavigation=0;
@@ -154,14 +188,29 @@ function chapterBody(book,chapter){
 function renderReader(pageEntry=0){
   document.body.classList.add('is-reading');
   const b=current();if(!b){active=null;render();return;}readerReady=false;const c=b.chapters[b.position.chapter];
-  app.innerHTML=`<section class="reader"><div class="reader-mini-head">${ib('exit-reader','返回书库','back')}<span class="reader-mini-title">${e(c.title)}</span></div><div class="reader-mini-foot"><span id="mini-progress">已读 ${bookProgress(b)}%</span><time id="reader-clock">${readerClock()}</time><span class="reader-battery" id="reader-battery" aria-label="电量未知"><span class="battery-icon" aria-hidden="true"><i></i></span><span id="reader-battery-value">—</span></span></div><header class="reader-head">${ib('exit-reader','返回书架','back')}<span class="separator"></span><span class="book-name grow">${e(b.title)}</span><div class="reader-tools">${ib('toc','目录','list')}${ib('search-book','全文搜索','search')}${ib('add-mark','添加书签','bookmark')}${ib('add-note','摘录与笔记','note')}${ib('tts','开始 / 停止朗读','audio')}${ib('reader-settings','阅读设置','settings')}${ib('fullscreen','全屏','full')}</div></header><main class="reader-scroll" id="reader-scroll" tabindex="0" aria-label="阅读正文"><div class="reader-pages"><div class="eyebrow" id="reader-chapter-meta">${b.position.chapter+1} / ${b.chapters.length} · ${e(b.author)}</div><h1 class="chapter-heading">${e(c.title)}</h1><article class="reader-text">${chapterBody(b,c)}</article><div class="reader-end row between">${btn('prev-chapter','上一章','back','secondary',b.position.chapter===0?'disabled':'')}${btn('next-chapter',b.position.chapter===b.chapters.length-1?'已是最后一章':'下一章','arrow','secondary',b.position.chapter===b.chapters.length-1?'disabled':'')}</div></div></main><footer class="reader-foot">${ib('prev-screen','上一屏','back')}<span id="reader-chapter-number">${b.position.chapter+1} / ${b.chapters.length} 章</span><input id="chapter-progress" type="range" min="0" max="100" value="${Math.round(b.position.ratio*100)}" aria-label="本章阅读进度"><span class="page-info" id="progress-label">已读 ${bookProgress(b)}%</span>${ib('next-screen','下一屏','arrow')}</footer></section>`;
+  app.innerHTML=`<section class="reader"><div class="reader-mini-head">${ib('exit-reader','返回书库','back')}<span class="reader-mini-title">${e(c.title)}</span></div><div class="reader-mini-foot"><span id="mini-progress">已读 ${bookProgress(b)}%</span><time id="reader-clock">${readerClock()}</time><span class="reader-battery" id="reader-battery" aria-label="电量未知"><span class="battery-icon" aria-hidden="true"><i></i></span><span id="reader-battery-value">—</span></span></div><header class="reader-head">${ib('exit-reader','返回书架','back')}<span class="separator"></span><span class="book-name grow">${e(b.title)}</span><div class="reader-tools">${ib('toc','目录','list')}${ib('search-book','全文搜索','search')}${ib('add-mark','添加书签','bookmark')}${ib('add-note','摘录与笔记','note')}${ib('tts','开始 / 停止朗读','audio')}${ib('reader-settings','阅读设置','settings')}${ib('fullscreen','全屏','full')}</div></header><main class="reader-scroll" id="reader-scroll" tabindex="0" aria-label="阅读正文"><div class="reader-pages"><div class="eyebrow" id="reader-chapter-meta">${b.position.chapter+1} / ${b.chapters.length} · ${e(b.author)}</div><h1 class="chapter-heading">${e(c.title)}</h1><article class="reader-text">${chapterBody(b,c)}</article><div class="reader-end row between">${btn('prev-chapter','上一章','back','secondary',b.position.chapter===0?'disabled':'')}${btn('next-chapter',b.position.chapter===b.chapters.length-1?'已是最后一章':'下一章','arrow','secondary',b.position.chapter===b.chapters.length-1?'disabled':'')}</div></div></main><footer class="reader-foot">${btn('prev-chapter','上一章',null,'chapter-nav',b.position.chapter===0?'disabled':'')}<span id="reader-chapter-number">${b.position.chapter+1} / ${b.chapters.length} 章</span><input id="chapter-progress" type="range" min="0" max="100" value="${Math.round(b.position.ratio*100)}" aria-label="本章阅读进度"><span class="page-info" id="progress-label">已读 ${bookProgress(b)}%</span>${btn('next-chapter','下一章',null,'chapter-nav',b.position.chapter===b.chapters.length-1?'disabled':'')}</footer></section>`;
   applyReaderSettings();renderTaskbar();updateFullscreenButton();updateReaderStatus();const scroller=document.querySelector('#reader-scroll');
   requestAnimationFrame(()=>{if(!scroller.isConnected||active!==b.id)return;pagination=new ReaderPagination(scroller);pagination.layout(b.position.ratio);pagination.animateEntry(pageEntry);readerReady=isChapterLoaded(c)||!b.online;readerResizeObserver?.disconnect();let lastWidth=scroller.clientWidth,lastHeight=scroller.clientHeight;readerResizeObserver=new ResizeObserver(()=>{if(scroller.clientWidth===lastWidth&&scroller.clientHeight===lastHeight)return;lastWidth=scroller.clientWidth;lastHeight=scroller.clientHeight;if(pagination?.viewport===scroller&&readerReady){const ratio=current()?.position.ratio||0;pagination.layout(ratio);}});readerResizeObserver.observe(scroller);});
   scroller.addEventListener('scroll',()=>{if(!readerReady)return;updatePosition();clearTimeout(saveTimer);saveTimer=setTimeout(()=>persist(b).catch(()=>{}),300);},{passive:true});
 }
 function updatePosition(){const b=current(),el=document.querySelector('#reader-scroll');if(!b||!el||!readerReady)return;const max=el.scrollHeight-el.clientHeight;b.position.ratio=pagination?.enabled?pagination.ratio:(max>0?Math.min(1,Math.max(0,el.scrollTop/max)):1);b.lastReadAt=Date.now();const slider=document.querySelector('#chapter-progress');if(slider)slider.value=Math.round(b.position.ratio*100);const mini=document.querySelector('#mini-progress');if(mini)mini.textContent=`\u5df2\u8bfb ${bookProgress(b)}%`;const label=document.querySelector('#progress-label');if(label)label.textContent=`已读 ${bookProgress(b)}%`;}
 async function flushPosition(){clearTimeout(saveTimer);updatePosition();const b=current();if(b)await persist(b);}
+async function localBook(id){
+  const pending=books.find(b=>b.id===id);
+  if(!pending)throw Error('书架已变更，请刷新后重试');
+  if(!pending.cloudHash)return pending;
+  if(!pending.cloudBody)throw Error('此书仅有阅读记录，请重新导入原书或在原设备备份正文');
+  toast('正在获取云端正文…');
+  const full=await cloud.fetchBook(pending);
+  if(!books.includes(pending))throw Error('书架已变更，请重试');
+  await persist(full);
+  const index=books.indexOf(pending);
+  if(index<0)throw Error('书架已变更，请重试');
+  books[index]=full;
+  return full;
+}
 async function openBook(id,position,{keepControls=false,entry=0}={}){
+  if(books.some(b=>b.id===id&&b.cloudHash))await localBook(id);
   chapterPrefetch.stop();
   const request=++readerNavigation;
   if(!keepControls)readerControlsVisible=false;
@@ -189,7 +238,7 @@ async function openBook(id,position,{keepControls=false,entry=0}={}){
     renderReader();return false;
   }
 }
-async function changeChapter(delta){const book=current();if(!book)return;const next=book.position.chapter+delta;if(next<0||next>=book.chapters.length)return;await openBook(book.id,{chapter:next,ratio:delta<0?1:0},{keepControls:true,entry:delta});}
+async function changeChapter(delta,ratio=0){const book=current();if(!book)return;const next=book.position.chapter+delta;if(next<0||next>=book.chapters.length)return;await openBook(book.id,{chapter:next,ratio},{keepControls:true,entry:delta});}
 async function readOnline(){
   if(document.querySelector('#source-url'))captureOnline();
   const info=catalog||draft?.catalog;if(!info)return;
@@ -201,7 +250,7 @@ async function readOnline(){
 }
 function turnScreen(direction){
   const el=document.querySelector('#reader-scroll');if(!el||!readerReady||chapterTurning)return;
-  const change=()=>{chapterTurning=true;changeChapter(direction).catch(report).finally(()=>{chapterTurning=false;});};
+  const change=()=>{chapterTurning=true;changeChapter(direction,direction<0?1:0).catch(report).finally(()=>{chapterTurning=false;});};
   if(pagination?.enabled){
     if(!pagination.turn(direction)){change();return;}
     updatePosition();clearTimeout(saveTimer);saveTimer=setTimeout(()=>persist(current()).catch(report),300);return;
@@ -216,7 +265,11 @@ async function toggleSpeech(){if(speaking){stopSpeech();toast('已停止朗读')
   catch(err){if(generation===speechGeneration){stopSpeech();toast(err.message);}}
 }
 function report(error){console.error(error);toast(error.message||'操作失败');}
-async function importFiles(files){let n=0;for(const file of files){try{if(file.size>MAX_FILE)throw new Error('文件超过 64 MB');const bytes=new Uint8Array(await file.arrayBuffer());const data=/\.epub$/i.test(file.name)?await readEpub(bytes):/\.txt$/i.test(file.name)?parseTxt(decodeText(bytes),file.name):null;if(!data)throw new Error('仅支持 TXT / EPUB');const b=makeBook(data);await persist(b);books.push(b);n++;}catch(err){toast(`${file.name}：${err.message}`);}}if(n){toast(`已导入 ${n} 本书`);if(!active){page='library';render();}}}
+async function importFiles(files){let n=0;for(const file of files){try{if(file.size>MAX_FILE)throw new Error('文件超过 64 MB');const bytes=new Uint8Array(await file.arrayBuffer());const data=/\.epub$/i.test(file.name)?await readEpub(bytes):/\.txt$/i.test(file.name)?parseTxt(decodeText(bytes),file.name):null;if(!data)throw new Error('仅支持 TXT / EPUB');const b=makeBook(data);
+    const hash=books.some(x=>x.cloudHash)?(await bookKey(b)).slice(5):null;
+    const stub=hash&&books.find(x=>x.cloudHash===hash);
+    if(stub){const full={...stub,chapters:b.chapters};delete full.cloudHash;delete full.cloudBody;await persist(full);books[books.indexOf(stub)]=full;}
+    else{await persist(b);books.push(b);}n++;}catch(err){toast(`${file.name}：${err.message}`);}}if(n){toast(`已导入 ${n} 本书`);if(!active){page='library';render();}}}
 function captureOnline(){onlineUrl=document.querySelector('#source-url')?.value.trim()||onlineUrl;selectors={catalog:document.querySelector('#catalog-selector')?.value.trim()||'',content:document.querySelector('#content-selector')?.value.trim()||''};}
 async function parseUrl(){
   if(jobBusy)return;
@@ -289,6 +342,7 @@ function sanitizeSettings(input={}){const out={...defaults};for(const [key,min,m
 
 const actions={
   ...bookstore.actions,
+  ...lan.actions,...cloud.actions,
   async nav(el){readerNavigation++;chapterPrefetch.stop();await flushPosition();stopSpeech();active=null;page=el.dataset.page;render();},
   import(){document.querySelector('#file-input').click();},
   read:el=>openBook(el.dataset.id),
@@ -296,16 +350,15 @@ const actions={
   'close-dialog':closeDialog,
   async 'exit-reader'(){readerNavigation++;chapterPrefetch.stop();await flushPosition();if(isFullscreen())await setFullscreen(false);stopSpeech();active=null;page='library';render();},
   'prev-chapter':()=>changeChapter(-1),'next-chapter':()=>changeChapter(1),
-  'prev-screen':()=>turnScreen(-1),'next-screen':()=>turnScreen(1),
   toc(){const b=current();showDialog('章节目录',`<p class="muted small">${e(b.title)} · ${b.chapters.length} 章</p><div class="dialog-list">${chapterList(b)}</div>`);dialog.dataset.kind='toc';dialog.querySelector('.current')?.scrollIntoView({block:'center'});},
   async 'jump-chapter'(el){const id=active,index=resolveChapter(current(),el);closeDialog();await openBook(id,{chapter:index,ratio:0});},
   async 'add-mark'(){updatePosition();const b=current();const mark={id:uid(),...b.position,title:b.chapters[b.position.chapter].title,createdAt:Date.now()};b.bookmarks.push(mark);await persist(b);toast('已添加书签');},
   'add-note'(){updatePosition();const quote=window.getSelection()?.toString().slice(0,5000)||'';showDialog('摘录与笔记',`<label for="note-quote">摘录（可编辑）</label><textarea id="note-quote" placeholder="选中文字后点击笔记，可自动带入摘录。">${e(quote)}</textarea><label for="note-text">此刻的想法</label><textarea id="note-text" placeholder="写下一点想法…"></textarea>`,btn('save-note','保存笔记','check','primary'));},
   async 'save-note'(){const b=current(),quote=document.querySelector('#note-quote').value.trim(),text=document.querySelector('#note-text').value.trim();if(!quote&&!text){toast('请填写摘录或笔记');return;}b.notes.push({id:uid(),...b.position,quote,text,createdAt:Date.now()});await persist(b);closeDialog();toast('笔记已保存');},
   async 'jump-mark'(el){const b=books.find(b=>b.id===el.dataset.id),mark=b.bookmarks.find(m=>m.id===el.dataset.mark);await openBook(b.id,{chapter:mark.chapter,ratio:mark.ratio});},
-  async 'delete-mark'(el){const b=books.find(b=>b.id===el.dataset.id);b.bookmarks=b.bookmarks.filter(m=>m.id!==el.dataset.mark);await persist(b);renderNotes();},
+  async 'delete-mark'(el){const b=books.find(b=>b.id===el.dataset.id);await recordDelete('bookmark:'+el.dataset.mark);b.bookmarks=b.bookmarks.filter(m=>m.id!==el.dataset.mark);await persist(b);renderNotes();},
   async 'jump-note'(el){const b=books.find(b=>b.id===el.dataset.id),note=b.notes.find(n=>n.id===el.dataset.note);await openBook(b.id,{chapter:note.chapter,ratio:note.ratio});},
-  async 'delete-note'(el){const b=books.find(b=>b.id===el.dataset.id);b.notes=b.notes.filter(n=>n.id!==el.dataset.note);await persist(b);renderNotes();},
+  async 'delete-note'(el){const b=books.find(b=>b.id===el.dataset.id);await recordDelete('note:'+el.dataset.note);b.notes=b.notes.filter(n=>n.id!==el.dataset.note);await persist(b);renderNotes();},
   'reader-settings'(){showDialog('阅读设置',readingOptions(),btn('close-dialog','完成','check','primary'));},
   'search-book'(){showDialog('全文搜索',`<div class="input-row"><input id="book-search" placeholder="搜索书中内容…" value="${e(searchTerm)}" aria-label="全文搜索关键字">${btn('run-search','搜索','search','primary')}</div><p class="help">${current()?.online?'\u5728\u7ebf\u4e66\u7c4d\u4ec5\u641c\u7d22\u5df2\u52a0\u8f7d\u7684\u7ae0\u8282':''}</p><div id="search-results" class="dialog-list"></div>`);document.querySelector('#book-search').focus();},
   'run-search'(){const term=document.querySelector('#book-search').value.trim();searchTerm=term;if(!term)return;const b=current(),results=[];let total=0;for(let i=0;i<b.chapters.length;i++){const c=b.chapters[i];let from=0,at;while((at=c.text.toLowerCase().indexOf(term.toLowerCase(),from))!==-1){total++;if(results.length<100)results.push({chapter:i,at,excerpt:c.text.slice(Math.max(0,at-30),at+term.length+60)});from=at+term.length;}}document.querySelector('#search-results').innerHTML=`<p class="help">找到 ${total} 处${total>100?'，显示前 100 处':''}</p>`+results.map(r=>`<button data-action="jump-result" data-chapter="${r.chapter}" data-source="${e(b.chapters[r.chapter].url||'')}" data-at="${r.at}">${e(b.chapters[r.chapter].title)}<div class="result-excerpt">…${e(r.excerpt)}…</div></button>`).join('');},
@@ -313,7 +366,7 @@ const actions={
   tts:toggleSpeech,
   async fullscreen(){readerControlsVisible=!readerControlsVisible;updateFullscreenButton();},
   'book-menu'(el){const b=books.find(b=>b.id===el.dataset.id);showDialog(b.title,`<p class="muted small">${e(b.author)} · ${b.chapters.length} 章</p><div class="menu-actions">${btn('read','开始阅读','book','secondary',`data-id="${b.id}"`)}${btn('favorite',b.favorite?'取消收藏':'加入收藏','star','secondary',`data-id="${b.id}"`)}${btn('export-txt',b.online?'导出已加载 TXT':'导出 TXT','download','secondary',`data-id="${b.id}"`)}${btn('export-epub',b.online?'导出已加载 EPUB':'导出 EPUB','download','secondary',`data-id="${b.id}"`)}${btn('delete-book','删除书籍','trash','danger',`data-id="${b.id}"`)}</div>`);},
-  async favorite(el){const b=books.find(b=>b.id===el.dataset.id);b.favorite=!b.favorite;await persist(b);closeDialog();render();},
+  async favorite(el){const b=books.find(b=>b.id===el.dataset.id);if(b.favorite)await recordDelete('favorite:'+await bookKey(b));b.favorite=!b.favorite;b.favoriteAt=Date.now();await persist(b);closeDialog();render();},
   'delete-book'(el){const b=books.find(b=>b.id===el.dataset.id);showDialog('删除书籍',`<p>确定删除《${e(b.title)}》及其阅读进度、笔记和书签？</p>`,btn('close-dialog','取消')+btn('confirm-delete','删除','trash','danger',`data-id="${b.id}"`));},
   async 'confirm-delete'(el){
     const id=el.dataset.id;
@@ -321,10 +374,11 @@ const actions={
       if(jobPromise){jobStop=true;setJob('正在暂停抓取，随后删除书籍…');await jobPromise;}
       draft.autoPublish=false;draft.bookId=null;await storage.set('draft',draft);
     }
+    const removing=books.find(b=>b.id===id);if(removing&&cloud.deletes)await recordDelete('book:'+await bookKey(removing));
     await storage.remove(id);books=books.filter(b=>b.id!==id);closeDialog();render();renderTaskbar();toast('书籍已删除');
   },
-  async 'export-txt'(el){const b=books.find(b=>b.id===el.dataset.id);await saveFile(filename(b.title)+'.txt',bookText(b.online?cachedBookForExport(b):b));toast('已导出 TXT');},
-  async 'export-epub'(el){const b=books.find(b=>b.id===el.dataset.id);await saveFile(filename(b.title)+'.epub',writeEpub(b.online?cachedBookForExport(b):b),'application/epub+zip');toast('已导出 EPUB');},
+  async 'export-txt'(el){const b=await localBook(el.dataset.id);await saveFile(filename(b.title)+'.txt',bookText(b.online?cachedBookForExport(b):b));toast('已导出 TXT');},
+  async 'export-epub'(el){const b=await localBook(el.dataset.id);await saveFile(filename(b.title)+'.epub',writeEpub(b.online?cachedBookForExport(b):b),'application/epub+zip');toast('已导出 EPUB');},
   'read-online':readOnline,
   'chapter-failure-details'(){if(!chapterLoad?.diagnostic)return;lastFailure={...chapterLoad.diagnostic,chapterTitle:current()?.chapters[current().position.chapter]?.title,error:chapterLoad.error};actions['inspect-failure']();},
   'retry-online'(){const book=current();if(book)return openBook(book.id,{...book.position},{keepControls:true});},
@@ -338,7 +392,18 @@ const actions={
   'inspect-failure'(){if(!lastFailure)return;showDialog('抓取失败页面诊断',`<p class="small" style="overflow-wrap:anywhere">${e(lastFailure.url)}</p><p>页面标题：${e(lastFailure.title||'无标题')}<br>网页长度：${lastFailure.htmlLength||0} 字符</p><label>返回页面的文字摘要</label><div class="job-state">${e(lastFailure.preview||'没有可读文字')}</div><label>页面容器标识</label><div class="job-state">${e((lastFailure.containers||[]).join('\n')||'没有 id / class 容器')}</div>`,btn('export-failure','导出失败页面（TXT）','download','primary'));},
   async 'export-failure'(){if(!lastFailure)return;const {html,...info}=lastFailure;await saveFile('拾页-失败页面诊断.txt',JSON.stringify(info,null,2)+'\n\n----- 原始网页 HTML（仅供诊断，不执行脚本）-----\n'+html);toast('诊断文件已导出');},
   async 'discard-draft'(){if(jobBusy||jobPromise)return;await publishChain;draft=null;catalog=null;taskNotice.hide();await storage.set('draft',null);jobMessage='任务已清除，书架中的书籍不受影响。';renderOnline();},
-  async backup(){const payload={version:1,exportedAt:new Date().toISOString(),books,settings,minutes,bookSources:bookstore.sources};await saveFile(`拾页备份-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(payload),'application/json');toast('备份已导出');},
+  async backup(){
+    const missing=books.filter(b=>b.cloudHash&&!b.cloudBody),remote=books.filter(b=>b.cloudHash&&b.cloudBody);
+    if(missing.length&&!confirm(`${missing.length} 本书仅有阅读记录（${missing.slice(0,3).map(b=>b.title).join('、')}）。这些书的正文需另行导入，仍要导出吗？`))return;
+    if(remote.length){
+      if(confirm(`有 ${remote.length} 本书的正文只在云端。是否先下载再备份？`)){
+        for(const b of remote)await localBook(b.id);
+      }else if(!confirm('跳过下载，仅导出本机已有数据？'))return;
+    }
+    const payload={version:1,exportedAt:new Date().toISOString(),books,settings,minutes,bookSources:bookstore.sources};const json=JSON.stringify(payload);
+    if(new Blob([json]).size>128*1024*1024)throw Error('备份超过 128 MB 的导入限制，请使用云备份或逐本导出');
+    await saveFile(`拾页备份-${new Date().toISOString().slice(0,10)}.json`,json,'application/json');toast(books.some(b=>b.cloudHash)?'已导出本机数据，部分书籍仅含阅读记录':'备份已导出');
+  },
   restore(){document.querySelector('#backup-input').click();}
 };
 function filename(s){return s.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,80)||'书籍';}
@@ -393,8 +458,8 @@ async function init(){
   let libraryReady=false;
   try{
     [books,settings,draft,minutes,lastFailure]=await Promise.all([storage.all(),storage.get('settings'),storage.get('draft'),storage.get('minutes'),storage.get('lastFailure')]);
-    libraryReady=true;await bookstore.load();settings=sanitizeSettings(settings);minutes=Number(minutes)||0;
-    if(!await storage.get('initialized')){const b=makeBook(demo);await persist(b);books.push(b);await storage.set('initialized',true);}
+    libraryReady=true;await bookstore.load();deleted=combineDeletes(await storage.get('deleted'));settings=sanitizeSettings(settings);minutes=Number(minutes)||0;
+    if(!await storage.get('initialized')){const b=makeBook({...demo,demo:true});await persist(b);books.push(b);await storage.set('initialized',true);}
     if(draft){
       taskNotice.show();catalog=draft.catalog;onlineUrl=catalog.sourceUrl;selectors=draft.selectors;range=draft.range;
       if(draft.status!=='finished')draft.status='paused';
@@ -403,6 +468,7 @@ async function init(){
       jobMessage=draft.status==='finished'?`上次抓取已结束：${catalog.title}，已缓存 ${draft.completed.length} 章。`:`发现未完成任务：${catalog.title}，已缓存 ${draft.completed.length} 章。可继续抓取。`;
     }
     render();
+    await cloud.init().catch(report);lan.init().catch(report);
   }catch(err){
     console.error('Reader initialization failed:',err);
     const title=libraryReady?'阅读器启动失败':'无法打开本地书库';

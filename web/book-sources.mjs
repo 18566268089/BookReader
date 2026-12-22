@@ -10,6 +10,7 @@ export function normalizeBookSource(input){
     if(new URL(safeHttpUrl(searchUrl.replaceAll('{keyword}','test'),url)).origin!==new URL(url).origin)throw new Error('搜索链接需与书源网站同域');
   }
   return {id:input.id||uid(),name:String(input.name||new URL(url).hostname).trim().slice(0,60),url,searchUrl,
+    ...(Number.isSafeInteger(input.updatedAt)?{updatedAt:input.updatedAt}:{}),
     enabled:input.enabled!==false,selectors:Object.fromEntries(['result','catalog','content'].map(k=>[k,String(input.selectors?.[k]||'').trim().slice(0,500)]))};
 }
 export function sourceSearchUrl(source,keyword,form){

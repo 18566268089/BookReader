@@ -2,7 +2,7 @@ import {escapeHtml as e} from './core.mjs';
 import {normalizeBookSource,searchBookSources} from './book-sources.mjs';
 import {SearchPageCache} from './search-page-cache.mjs';
 
-export function createBookstore({storage,fetchPage,getCatalog,shell,heading,showDialog,closeDialog,toast,isVisible,onImport,parseSearchPage}){
+export function createBookstore({storage,fetchPage,getCatalog,shell,heading,showDialog,closeDialog,toast,isVisible,onImport,recordDelete,parseSearchPage}){
   let sources=[],keyword='',results=[],statuses=[],busy=false,generation=0;
   let searchPages=new SearchPageCache();
   const importing=new Set(),importErrors=new Map();
@@ -65,11 +65,12 @@ export function createBookstore({storage,fetchPage,getCatalog,shell,heading,show
         const source=normalizeBookSource({id:existing?.id,name:value('name'),url:value('url'),searchUrl:value('search'),enabled:existing?.enabled,
           selectors:Object.fromEntries(['result','catalog','content'].map(key=>[key,value(key)]))});
         for(const selector of Object.values(source.selectors))if(selector)document.querySelector(selector);
+        source.updatedAt=Date.now();
         if(existing)sources=sources.map(s=>s.id===source.id?source:s);else sources.push(source);
         await changed();closeDialog();toast('书源已保存');
       },
-      async 'store-toggle'(el){sources=sources.map(s=>s.id===el.dataset.id?{...s,enabled:!s.enabled}:s);await changed();},
-      async 'store-delete'(el){sources=sources.filter(s=>s.id!==el.dataset.id);await changed();},
+      async 'store-toggle'(el){sources=sources.map(s=>s.id===el.dataset.id?{...s,enabled:!s.enabled,updatedAt:Date.now()}:s);await changed();},
+      async 'store-delete'(el){const item=sources.find(s=>s.id===el.dataset.id);if(item)await recordDelete?.('source:'+item.url);sources=sources.filter(s=>s.id!==el.dataset.id);await changed();},
       async 'store-up'(el){const at=sources.findIndex(s=>s.id===el.dataset.id);if(at>0){[sources[at-1],sources[at]]=[sources[at],sources[at-1]];await changed();}},
       async 'store-down'(el){const at=sources.findIndex(s=>s.id===el.dataset.id);if(at>=0&&at<sources.length-1){[sources[at],sources[at+1]]=[sources[at+1],sources[at]];await changed();}},
       'store-import':el=>importBook(el,false),'store-read':el=>importBook(el,true)

@@ -1,6 +1,6 @@
 {
   "name": "bookreader",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "拾页 · Windows / Android 离线电子阅读器",
@@ -11,6 +11,8 @@
     "test": "node --test tests/*.test.mjs",
     "test:ui": "node scripts/test-ui.mjs",
     "convert": "node scripts/convert.mjs",
+    "release:local": "node scripts/release.mjs",
+    "release:publish": "node scripts/release.mjs --publish",
     "android:sync": "node scripts/sync-android.mjs",
     "android:build": "node scripts/build-apk.mjs",
     "android:check": "node scripts/check-android.mjs",

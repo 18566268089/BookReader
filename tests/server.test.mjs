@@ -23,6 +23,13 @@ test('server rejects invalid host, traversal, unknown files and unsupported meth
   assert.equal((await request(handler,'/',{method:'PUT'})).status,405);
   const head=await request(handler,'/',{method:'HEAD'});assert.equal(head.status,200);assert.equal(head.body,'');
 });
+test('LAN bridge only accepts local same-origin application POST requests',async()=>{
+  const handler=create(),headers={origin:'http://127.0.0.1:4173','x-bookreader':'1'};
+  const options={method:'POST',headers,body:JSON.stringify({op:'stop',owner:crypto.randomUUID()})};
+  for(const changes of [{method:'GET'},{headers:{}},{headers:{...headers,origin:'https://example.org'}},{headers:{...headers,host:'192.168.1.9:4173'}}])
+    assert.equal((await request(handler,'/api/lan',{...options,...changes})).status,403);
+  assert.equal((await request(handler,'/api/lan',options)).status,200);
+});
 test('fetch endpoint requires same origin and explicit application header',async()=>{
   const handler=create(async url=>({url,html:'<p>正文</p>'}));
   const headers={origin:'http://127.0.0.1:4173','x-bookreader':'1'};

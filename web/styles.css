@@ -24,6 +24,9 @@
 }
 .reader .reader-head{top:0;box-shadow:0 4px 16px #0000000c}
 .reader .reader-foot{bottom:0;box-shadow:0 -4px 16px #0000000c}
+.reader-foot .chapter-nav{flex:none;min-height:40px;padding:0 5px;font-size:14px;white-space:nowrap;border-radius:8px}
+.reader-foot .chapter-nav:enabled:hover{background:#8881}
+@media(max-width:360px){.reader-foot{gap:4px;padding-inline:6px}}
 .reader.reading-immersive .reader-head,.reader.reading-immersive .reader-foot{
   opacity:0;visibility:hidden;pointer-events:none;
   transition:opacity .2s ease,transform .2s ease,visibility 0s .2s;
@@ -75,3 +78,25 @@
 @media(max-width:650px){.store-source,.store-book{align-items:flex-start;flex-direction:column;gap:10px}.store-book>div.row{width:100%}.store-book>div.row button{flex:1}.nav-item{flex:1;min-width:0}.nav-item svg{flex-shrink:0}}
 
 .online-chapter-state>div{white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;max-width:560px;margin:auto}
+.lan-options{margin-top:16px;padding:16px 0 4px;border-top:1px solid var(--line)}
+#lan-sync [hidden]{display:none}
+#cloud [hidden]{display:none}
+#cloud details{margin:14px 0}
+#cloud summary{cursor:pointer;font-weight:500;font-size:14px}
+#cloud .row,#reader-updates .row{gap:9px;margin-top:12px}
+#cloud .muted,#cloud-status,#update-status{overflow-wrap:anywhere}
+#cloud .muted{font-size:12px;color:var(--muted)}
+.cloud-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:14px 0}
+.cloud-grid label,.cloud-options label,#reader-updates label{font-size:13px}
+.cloud-grid input{display:block;width:100%;margin-top:6px}
+.cloud-options{display:grid;gap:12px;margin:16px 0}
+.cloud-options input,#reader-updates input{accent-color:var(--green)}
+#cloud-history{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.lan-options label{font-size:14px;font-weight:500;cursor:pointer}
+.lan-options input[type=checkbox]{accent-color:var(--green);width:18px;height:18px;margin:0}
+.lan-options #lan-address{margin:12px 0;color:var(--ink);overflow-wrap:anywhere}
+#lan-devices{margin:8px 0 14px}
+.lan-device{padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}
+#lan-ip{flex:1;min-width:135px;width:100%}
+#lan-status{color:var(--green);overflow-wrap:anywhere}
+#lan-code{font-size:32px;font-weight:600;letter-spacing:.18em;text-align:center;color:var(--green);padding:18px;background:var(--soft);border-radius:12px}

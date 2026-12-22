@@ -33,8 +33,9 @@ async function main(){
     if(/[&|<>^%"\r\n]/.test(gradle+root))throw new Error('项目路径含 Windows 命令特殊字符，请将项目移动到普通路径后构建');
     await new Promise((resolve,reject)=>{const child=spawn(process.env.ComSpec||'cmd.exe',['/d','/s','/c',`""${gradle}" -p "${path.join(root,'android')}" ${task} --console=plain"`],{cwd:root,env,stdio:'inherit',windowsHide:true,windowsVerbatimArguments:true});child.on('error',reject);child.on('exit',code=>code===0?resolve():reject(new Error('Gradle 构建失败，退出码：'+code)));});
   }else await run(gradle,['-p',path.join(root,'android'),task,'--console=plain'],env);
-  const source=path.join(root,'android','app','build','outputs','apk',release?'release':'debug',release?'app-release-unsigned.apk':'app-debug.apk');
-  const out=path.join(root,'dist',release?'BookReader-release-unsigned.apk':'BookReader-debug.apk');await fs.mkdir(path.dirname(out),{recursive:true});await fs.copyFile(source,out);
-  console.log('APK 已生成：'+out);if(release)console.log('Release 包需要使用自己的 keystore 签名后才能安装。');
+  const signed=release&&!!process.env.BOOKREADER_KEYSTORE;
+  const source=path.join(root,'android','app','build','outputs','apk',release?'release':'debug',signed?'app-release.apk':release?'app-release-unsigned.apk':'app-debug.apk');
+  const out=path.join(root,'dist',signed&&process.argv.includes('--verify')?'BookReader-rehearsal.apk':signed?'BookReader-release.apk':release?'BookReader-release-unsigned.apk':'BookReader-debug.apk');await fs.mkdir(path.dirname(out),{recursive:true});await fs.copyFile(source,out);
+  console.log('APK 已生成：'+out);if(release&&!signed)console.log('Release 包需要使用自己的 keystore 签名后才能安装。');
 }
 main().catch(error=>{console.error('APK 构建未完成：'+error.message);process.exitCode=1;});

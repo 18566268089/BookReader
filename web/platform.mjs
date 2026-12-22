@@ -15,12 +15,26 @@ window.bookReaderNativeResult=(id,result)=>{
   const task=pending.get(id);if(!task)return;clearTimeout(task.timer);pending.delete(id);
   if(result.error)task.reject(new Error(result.error));else task.resolve(result);
 };
-function nativeCall(method,args,timeout=120000){
+export function nativeCall(method,args,timeout=120000){
   return new Promise((resolve,reject)=>{const id=crypto.randomUUID();const timer=setTimeout(()=>{pending.delete(id);reject(new Error('操作超时，请重试'));},timeout);pending.set(id,{resolve,reject,timer});
     try{window.BookReaderNative[method](id,...args);}catch(e){clearTimeout(timer);pending.delete(id);reject(e);}
   });
 }
 export const canNarrate=()=>!!window.BookReaderNative?.speak||!!window.speechSynthesis;
+let tab;
+export async function lanRequest(op,value=''){
+  if(window.BookReaderNative){
+    if(!window.BookReaderNative.lanRequest)throw Error('请更新 Android 安装包');
+    return (await nativeCall('lanRequest',[op,value],95000)).value;
+  }
+  tab??=crypto.randomUUID();
+  const response=await fetch('/api/lan',{method:'POST',headers:{'Content-Type':'application/json','X-BookReader':'1'},
+    body:JSON.stringify({owner:tab,op,value}),keepalive:op==='stop',signal:AbortSignal.timeout(95000)});
+  if(response.status===404)throw Error('请重新启动 Windows 阅读器服务');
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||'同步服务不可用');
+  return data.value;
+}
 let browserBattery;
 export async function getReaderStatus(){
   try{

@@ -52,6 +52,11 @@ public class MainActivity extends Activity {
     private OnBackInvokedCallback backCallback;
     private ValueCallback<Uri[]> fileCallback;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService lanWorker = Executors.newFixedThreadPool(2);
+    private final LanTransport lan = new LanTransport();
+    private final GithubService githubService=new GithubService(this);
+    private final ExecutorService githubWorker=Executors.newSingleThreadExecutor();
+    private volatile boolean foreground;
     private final Map<String, SaveTask> saves = new ConcurrentHashMap<>();
     private SaveTask selectedSave;
     private String selectedCall;
@@ -145,6 +150,23 @@ public class MainActivity extends Activity {
     private void reply(String id,JSONObject result){runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window.bookReaderNativeResult("+JSONObject.quote(id)+","+result+")",null);});}
     private void fail(String id,Exception ex){try{reply(id,new JSONObject().put("error",ex.getMessage()==null?"操作失败":ex.getMessage()));}catch(Exception ignored){}}
     public class Bridge {
+        @JavascriptInterface public void github(String id,String op,String json){
+            githubWorker.execute(()->{
+                try{reply(id,githubService.request(op,json));}
+                catch(Exception ex){fail(id,ex);}
+            });
+        }
+        @JavascriptInterface public void lanRequest(String id,String op,String value){
+            lanWorker.execute(()->{
+                try{
+                    if(!foreground&&!"stop".equals(op))throw new IOException("请在前台同步");
+                    String result=lan.request(op,value);
+                    if(!foreground)lan.close();
+                    reply(id,new JSONObject().put("value",result));
+                }catch(EOFException ex){fail(id,new IOException("对方已断开或取消同步"));}
+                catch(Exception ex){fail(id,ex);}
+            });
+        }
         @JavascriptInterface public void getReaderStatus(String id){runOnUiThread(()->{try{
             JSONObject result=new JSONObject();
             Intent battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -312,7 +334,7 @@ public class MainActivity extends Activity {
         if(readerVolumeKeys.remove(keyCode))return true;
         return super.onKeyUp(keyCode,event);
     }
-    @Override protected void onPause(){super.onPause();readerVolumeKeys.clear();cancelSpeech();if(web!=null)web.onPause();}
-    @Override protected void onResume(){super.onResume();if(web!=null)web.onResume();}
-    @Override protected void onDestroy(){if(Build.VERSION.SDK_INT>=33&&backCallback!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);worker.shutdownNow();cancelSpeech();if(tts!=null)tts.shutdown();if(fileCallback!=null)fileCallback.onReceiveValue(null);for(SaveTask t:saves.values())t.file.delete();if(selectedSave!=null)selectedSave.file.delete();if(web!=null){web.removeJavascriptInterface("BookReaderNative");web.destroy();web=null;}super.onDestroy();}
+    @Override protected void onPause(){foreground=false;lan.close();super.onPause();readerVolumeKeys.clear();cancelSpeech();if(web!=null)web.onPause();}
+    @Override protected void onResume(){super.onResume();foreground=true;if(web!=null)web.onResume();githubService.onResume();}
+    @Override protected void onDestroy(){if(Build.VERSION.SDK_INT>=33&&backCallback!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);lan.close();githubWorker.shutdownNow();lanWorker.shutdownNow();worker.shutdownNow();cancelSpeech();if(tts!=null)tts.shutdown();if(fileCallback!=null)fileCallback.onReceiveValue(null);for(SaveTask t:saves.values())t.file.delete();if(selectedSave!=null)selectedSave.file.delete();if(web!=null){web.removeJavascriptInterface("BookReaderNative");web.destroy();web=null;}super.onDestroy();}
 }

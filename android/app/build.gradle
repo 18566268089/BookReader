@@ -8,15 +8,28 @@ android {
         applicationId 'com.bookreader.shiye'
         minSdk 26
         targetSdk 35
-        versionCode 18
-        versionName '0.2.7'
+        versionCode 19
+        versionName '0.3.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    signingConfigs {
+        if (System.getenv('BOOKREADER_KEYSTORE')) {
+            release {
+                storeFile file(System.getenv('BOOKREADER_KEYSTORE'))
+                storePassword System.getenv('BOOKREADER_STORE_PASSWORD')
+                keyAlias System.getenv('BOOKREADER_KEY_ALIAS')
+                keyPassword System.getenv('BOOKREADER_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
-        release { minifyEnabled false }
+        release {
+            minifyEnabled false
+            if (System.getenv('BOOKREADER_KEYSTORE')) signingConfig signingConfigs.release
+        }
     }
 }
 

@@ -14,6 +14,15 @@ const catalogHtml='<html><head><meta property="og:novel:book_name" content="测�
 const chapterHtml='<html><body><h1>第一章 风起</h1><div id="chaptercontent">风从河边吹来，树影摇晃。她推开门，把这一天的故事写在纸上。<br><br>河岸边的路很长，远处的灯还亮着。<script>window.chapterExecuted=true</script><div class="ads">恶意广告</div><br>请收藏本站，记住最新网址。</div><a href="1_2.html">下一页</a><a href="2.html">下一章</a></body></html>';
 try{
   await ready('.book-card');
+  await test('cloud settings and update controls are reachable without overflowing',async()=>{
+    click('[data-page="settings"]');await ready('#cloud-repo');
+    assert(document.querySelector('#reader-updates [data-action="cloud-check"]'));
+    assert(document.querySelector('#cloud-pass').type==='password');
+    assert(document.querySelector('#cloud-token').type==='password');
+    assert(!document.querySelector('#cloud-auto').checked);
+    assert(document.documentElement.scrollWidth<=window.innerWidth,'settings overflow');
+    click('[data-page="library"]');await ready('.book-card');
+  });
   await test('Sudugu chapter pagination retains a short terminal page without accepting a short first page',async()=>{
     const url='https://www.sudugu.cc/220/212994.html';
     const story='这是用于验证分页的原创测试正文。人物沿着长街走来，看见灯火映在水面，停下脚步细看。'.repeat(5);
@@ -38,9 +47,29 @@ try{
   if(location.search.includes('reopen')){
     await test('books, notes and settings survive process restart',async()=>{const books=await storage.all();assert(books.length===3,'Expected 3 persisted books, got '+books.length);assert(books.some(b=>b.notes.some(n=>n.text==='界面测试笔记')));assert((await storage.get('settings')).fontSize===26);assert((await storage.get('draft')).completed.length===2);});
     await test('mobile bookshelf fits viewport',async()=>{assert(document.documentElement.scrollWidth<=window.innerWidth,'Horizontal overflow');});
-    await test('mobile reader controls fit viewport',async()=>{click('[data-action="read"]');await ready('.reader-text');assert(document.documentElement.scrollWidth<=window.innerWidth);assert(document.querySelector('.reader-foot').getBoundingClientRect().bottom<=window.innerHeight+1);click('[data-action="exit-reader"]');await ready('.book-card');});
+    await test('mobile reader controls fit viewport',async()=>{
+      click('[data-action="read"]');await ready('.reader-text');
+      click('[data-action="fullscreen"]');await ready('.reader:not(.reading-immersive)');
+      const footer=document.querySelector('.reader-foot');
+      await until(()=>footer.getBoundingClientRect().bottom<=window.innerHeight+1);
+      assert(document.documentElement.scrollWidth<=window.innerWidth);
+      assert(footer.scrollWidth<=footer.clientWidth,'Chapter buttons overflow the footer');
+      click('[data-action="exit-reader"]');await ready('.book-card');
+    });
   }else{
     await test('first launch creates original sample bookshelf',async()=>assert(document.querySelectorAll('.book-card').length===1));
+    await test('footer jumps to chapter starts and disables navigation at book boundaries',async()=>{
+      click('[data-action="read"]');await ready('.reader-text');
+      click('[data-action="fullscreen"]');await ready('.reader:not(.reading-immersive)');
+      const previous='.reader-foot [data-action="prev-chapter"]',next='.reader-foot [data-action="next-chapter"]';
+      assert(document.querySelector(previous)?.textContent==='上一章'&&document.querySelector(previous).disabled,'First chapter must disable 上一章');
+      assert(document.querySelector(next)?.textContent==='下一章','Missing 下一章');
+      click(next);await until(()=>document.querySelector('.chapter-heading')?.textContent.includes('第二章'));
+      assert(document.querySelector(next).disabled&&document.querySelector('#chapter-progress').value==='0');
+      click(previous);await until(()=>document.querySelector('.chapter-heading')?.textContent.includes('第一章'));
+      assert(document.querySelector('#chapter-progress').value==='0','Previous chapter must open at its start');
+      click('[data-action="exit-reader"]');await ready('.book-card');
+    });
     await test('reading, bookmarks, notes and reading preferences',async()=>{
       click('[data-action="read"]');await ready('.reader-text');document.querySelector('#reader-scroll').scrollTop=160;await wait(400);click('[data-action="add-mark"]');await wait(200);click('[data-action="add-note"]');await ready('#note-text');document.querySelector('#note-text').value='界面测试笔记';document.querySelector('#note-quote').value='山间来信';click('[data-action="save-note"]');await until(()=>!document.querySelector('dialog[open]'));
       click('[data-action="reader-settings"]');await ready('#font-size');const input=document.querySelector('#font-size');input.value='26';input.dispatchEvent(new Event('input',{bubbles:true}));click('[data-action="close-dialog"]');assert(getComputedStyle(document.querySelector('.reader-text')).fontSize==='26px');
@@ -67,16 +96,21 @@ try{
     });
     await test('reading continues while background fetch adds chapters without replacing the article',async()=>{
       const body='这是离线抓取测试正文。河流穿过村庄，风从山间吹来，故事从这里开始。每个章节都应该被保存到本地书库，下一次打开仍然可以阅读。';
-      window.mockFetches=[];window.BookReaderNative={fetchPage(id,url){
+      window.mockFetches=[];window.BookReaderNative={
+        setFullscreen(id,fullscreen){window.bookReaderNativeResult(id,{fullscreen});},
+        fetchPage(id,url){
         window.mockFetches.push(url);
         const finish=()=>window.bookReaderNativeResult(id,{url,html:url.endsWith('/catalog')?catalogHtml:'<h1>测试章节</h1><div id="content">'+Array(12).fill(body).join('<br><br>')+'</div>'});
         if(url.endsWith('/2.html'))window.releasePendingChapter=finish;else setTimeout(finish,10);
       }};
       click('[data-page="online"]');await ready('#source-url');document.querySelector('#source-url').value='https://example.com/catalog';click('[data-action="parse-url"]');await ready('#range-end');document.querySelector('#range-end').value='2';click('[data-action="download"]');
       await ready('[data-action="read-downloading"]:not([disabled])');click('[data-action="read-downloading"]');await ready('.reader-text');await wait(100);
+      const footerNext=document.querySelector('.reader-foot [data-action="next-chapter"]');
+      assert(footerNext.disabled,'Next chapter is still downloading');
       const article=document.querySelector('.reader-text'),scroller=document.querySelector('#reader-scroll');scroller.scrollTop=150;await wait(100);const top=scroller.scrollTop;
       click('[data-action="add-mark"]');await until(()=>window.releasePendingChapter);window.releasePendingChapter();
       await until(()=>document.querySelector('#reader-download-task')?.title.includes('抓取已结束'));
+      assert(!footerNext.disabled&&footerNext.textContent==='下一章','New chapter must enable the footer button');
       assert(document.querySelector('.reader-text')===article,'Reader article was replaced');assert(scroller.scrollTop===top,'Scroll position changed');assert(document.querySelector('#reader-chapter-number').textContent==='1 / 2 章');
       await until(()=>document.querySelector('#download-task')?.hidden===true);assert(document.querySelector('#reader-download-task'),'Task toolbar entry missing');assert(scroller.scrollTop===top,'Collapsing task notice moved the reader');
       const book=(await storage.all()).find(b=>b.title==='测试小说');assert(book.chapters.length===2);assert(book.bookmarks.length===1);assert(window.mockFetches.length===3);
@@ -85,6 +119,33 @@ try{
     });
     await test('malicious backup is rejected without modifying bookshelf',async()=>{
       const before=(await storage.all()).length;const input=document.querySelector('#backup-input'),dt=new DataTransfer();dt.items.add(new File([JSON.stringify({version:1,books:[{id:'<script>'}]})],'bad.json',{type:'application/json'}));input.files=dt.files;input.dispatchEvent(new Event('change'));await wait(200);assert((await storage.all()).length===before);assert(document.querySelector('#toast').textContent.includes('备份书籍数据不完整'));
+    });
+    await test('private cloud settings, upload, snapshot list and release prompt via mocked Android bridge',async()=>{
+      const files=new Map();
+      window.BookReaderNative={github(id,op,json){
+        const {repo,path,method,body}=JSON.parse(json);
+        let response={status:200,data:{private:true,full_name:repo,default_branch:'main'}};
+        if(op==='latest')response.data={tag_name:'v9.0.0',assets:[{name:'BookReader-9.0.0.apk',size:10240,digest:'sha256:'+'a'.repeat(64)}]};
+        else if(path==='snapshots')response.data=[...files.keys()].filter(k=>k.startsWith('snapshots/')).map(k=>({type:'file',name:k.slice(10),sha:'abc'}));
+        else if(path&&method==='PUT'){files.set(path,body.content);response.data={content:{sha:'abc'}};}
+        else if(path)response=files.has(path)?{status:200,data:{sha:'abc',content:files.get(path),encoding:'base64'}}:{status:404};
+        window.bookReaderNativeResult(id,response);
+      }};
+      try{
+        click('[data-page="settings"]');await ready('#cloud-token');
+        document.querySelector('#cloud-repo').value='example/private-reader';
+        document.querySelector('#cloud-token').value='test-credential';
+        document.querySelector('#cloud-pass').value='example-test-only';
+        click('#cloud-includeBooks');click('[data-action="cloud-save"]');
+        await until(()=>document.querySelector('#cloud-status').textContent.includes('已保存'));
+        assert(!JSON.stringify(await storage.get('cloudConfig')).includes('test-credential'));
+        click('[data-action="cloud-sync"]');
+        await until(()=>document.querySelector('#cloud-status').textContent.includes('同步完成'));
+        assert(files.has('index.json')&&[...files.keys()].some(p=>p.startsWith('objects/')));
+        click('[data-action="cloud-list"]');await ready('[data-action="cloud-restore"]');
+        click('[data-action="cloud-check"]');await ready('[data-action="cloud-install"]');
+        click('[data-page="library"]');await ready('.book-card');
+      }finally{delete window.BookReaderNative;}
     });
   }
   report.textContent=results.join('\n')+'\nALL PASSED';document.documentElement.dataset.tests='passed';

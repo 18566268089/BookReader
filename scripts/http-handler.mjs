@@ -1,9 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fetchPage} from './network.mjs';
+import {createLanTransport} from './lan-transport.mjs';
+import {githubRequest} from './github.mjs';
 const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.json':'application/json'};
 export function createHandler({root,port,fetchRemote=fetchPage,getStatus}) {
   root=path.resolve(root);let pending=0;
+  const lan=createLanTransport();
   return async(req,res)=>{
     const origin=`http://127.0.0.1:${port}`;
     const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});res.end(typeof data==='string'||Buffer.isBuffer(data)?data:JSON.stringify(data));};
@@ -13,6 +16,24 @@ export function createHandler({root,port,fetchRemote=fetchPage,getStatus}) {
       if(req.method!=='GET')return send(405,{error:'Method not allowed'});
       if(!getStatus)return send(503,{error:'后台状态不可用'});
       try{send(200,await getStatus());}catch{send(503,{error:'无法读取后台版本，请重新启动阅读器'});}
+      return;
+    }
+    if(url.pathname==='/api/github'){
+      if(req.method!=='POST'||req.headers.origin!==origin||req.headers['x-bookreader']!=='1')return send(403,{error:'请从阅读器界面发起请求'});
+      try{
+        const parts=[];let size=0;
+        for await(const chunk of req){size+=chunk.length;if(size>1200000)throw Error('备份分块过大');parts.push(Buffer.from(chunk));}
+        send(200,await githubRequest(JSON.parse(Buffer.concat(parts).toString('utf8'))));
+      }catch(err){send(400,{error:err.message});}
+      return;
+    }
+    if(url.pathname==='/api/lan'){
+      if(req.method!=='POST'||req.headers.origin!==origin||req.headers['x-bookreader']!=='1')return send(403,{error:'请从阅读器界面发起请求'});
+      try{
+        let body='';
+        for await(const chunk of req){body+=chunk;if(body.length>65536)throw Error('同步请求过大');}
+        send(200,{value:await lan(JSON.parse(body))});
+      }catch(err){send(400,{error:err.message});}
       return;
     }
     if(url.pathname==='/api/fetch'){
