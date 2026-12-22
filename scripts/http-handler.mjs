@@ -49,6 +49,8 @@ export function createHandler({root,port,fetchRemote=fetchPage,getStatus}) {
     if(req.method!=='GET'&&req.method!=='HEAD')return send(405,{error:'Method not allowed'});
     try{
       const relative=decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname);
+      // Reject Windows separators consistently, including on Linux CI.
+      if(relative.includes('\\'))return send(403,{error:'Forbidden'});
       const full=path.resolve(root,'.'+relative);
       if(!full.startsWith(root+path.sep))return send(403,{error:'Forbidden'});
       const content=await fs.readFile(full);send(200,req.method==='HEAD'?Buffer.alloc(0):content,types[path.extname(full)]||'application/octet-stream');
