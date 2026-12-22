@@ -125,6 +125,16 @@ details{margin-top:10px}
 .source-name{text-align:left}.source-name small{display:block}
 .move{transform:rotate(90deg)}
 .sources>.link-btn{background:var(--tint);width:100%;margin-top:22px}
+.sources>[data-action="source-open"]{margin:4px 0 12px}
+.empty>.mobile{width:min(100%,242px)}
+.source-import #source-data,#source-rule{font:14px/1.6 Consolas,monospace;min-height:145px;overflow-wrap:anywhere}
+#source-rule{height:48vh}
+#source-preview{max-height:48vh;overflow:auto;overscroll-behavior:contain}
+.import-source{display:flex;align-items:center;gap:12px;cursor:pointer;margin:0;padding:14px 4px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.import-source small{display:block;margin-top:4px;font-weight:400}
+.import-source input,.import-source>.ico{flex:none;width:20px;height:20px}
+.import-source>.ico{color:var(--muted)}
+[data-action="source-select"][hidden]{display:none}
 .store-search .input-row .search-box{flex:1}
 .store-search .primary{padding-inline:28px;min-height:46px}
 #store-results{margin-top:32px}

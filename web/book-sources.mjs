@@ -1,7 +1,10 @@
+import {encodeForm} from './form-codec.mjs';
+import {legadoRequest,legadoResults,normalizeLegado} from './legado.mjs';
 import {safeHttpUrl,uid} from './core.mjs';
 import {challengeType} from './chapter-analysis.mjs';
 
 export function normalizeBookSource(input){
+  if(input?.legado||input?.bookSourceUrl)return normalizeLegado(input);
   if(input.id&&!/^[a-zA-Z0-9_-]{1,80}$/.test(input.id))throw new Error('书源 ID 无效');
   const url=safeHttpUrl(String(input.url||'').trim());
   const searchUrl=String(input.searchUrl||'').trim();
@@ -27,26 +30,6 @@ export function sourceSearchUrl(source,keyword,form){
   for(const [name,value] of form.fields||[])url.searchParams.set(name,value);
   url.searchParams.set(form.queryName,keyword);
   return url.href;
-}
-// TextEncoder only writes UTF-8. Build the two-byte GBK table on demand for legacy forms.
-let gbkCodes;
-function encodeForm(params,charset){
-  if(!/^gb(?:k|2312|18030)/i.test(charset))return params.toString();
-  if(!gbkCodes){
-    gbkCodes=new Map();
-    const decoder=new TextDecoder('gbk'),pair=new Uint8Array(2);
-    for(let hi=0x81;hi<=0xfe;hi++)for(let lo=0x40;lo<=0xfe;lo++){
-      if(lo===0x7f)continue;
-      pair[0]=hi;pair[1]=lo;
-      const char=decoder.decode(pair);
-      if(char!=='�')gbkCodes.set(char,'%'+hi.toString(16)+'%'+lo.toString(16));
-    }
-  }
-  const encode=value=>Array.from(value,char=>{
-    if(char.charCodeAt(0)<128)return new URLSearchParams([['',char]]).toString().slice(1);
-    return gbkCodes.get(char)||encodeURIComponent('&#'+char.codePointAt(0)+';');
-  }).join('');
-  return [...params].map(([name,value])=>encode(name)+'='+encode(value)).join('&');
 }
 function searchRequest(base,source,keyword,form){
   const url=sourceSearchUrl({...source,url:base},keyword,form);
@@ -144,7 +127,7 @@ export async function searchBookSources(sources,keyword,{fetchPage,parsePage=par
       const source=enabled[cursor++];statuses.set(source.id,{state:'searching'});
       if(!shouldStop())onUpdate(snapshot());
       try{
-        let target=searchRequest(source.url,source,keyword);
+        let target=source.legado?legadoRequest(source,keyword):searchRequest(source.url,source,keyword);
         if(!target){
           const home=await fetchPage(source.url);if(shouldStop())return;
           let base=home.url||source.url,parsed=parsePage(home.html,base,source,keyword);
@@ -163,8 +146,8 @@ export async function searchBookSources(sources,keyword,{fetchPage,parsePage=par
           }
         }
         const response=await fetchPage(target.url,target.search);if(shouldStop())return;
-        const parsed=parsePage(response.html,response.url||target.url,source,keyword);
-        const empty=/^(?:www\.)?sudugu\.cc$/i.test(new URL(source.url).hostname)?'未找到结果，请输入完整书名；速读谷不支持模糊搜索':'未找到匹配书籍；如网站有结果，请设置结果 CSS 选择器';
+        const parsed=(source.legado?legadoResults:parsePage)(response.html,response.url||target.url,source,keyword);
+        const empty=source.legado?'未找到匹配书籍，请核对阅读书源搜索规则':/^(?:www\.)?sudugu\.cc$/i.test(new URL(source.url).hostname)?'未找到结果，请输入完整书名；速读谷不支持模糊搜索':'未找到匹配书籍；如网站有结果，请设置结果 CSS 选择器';
         groups.set(source.id,parsed.results);statuses.set(source.id,{state:'done',message:parsed.results.length?`找到 ${parsed.results.length} 本书`:empty});
       }catch(error){statuses.set(source.id,{state:'error',message:error.message});}
       if(!shouldStop())onUpdate(snapshot());

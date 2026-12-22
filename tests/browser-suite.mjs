@@ -96,6 +96,66 @@ try{
       click('.nav-item[data-page="library"]');await ready('.book-card');
     }finally{window.BookReaderNative=previous;}
   });
+  await test('Legado file and link preview, CSS search, XPath catalog and chapter cache',async()=>{
+    const previous=window.BookReaderNative,site='https://reader.example/';
+    const source={bookSourceName:'测试书源',bookSourceUrl:site,searchUrl:'/search?q={{key}}&page={{page}}',
+      ruleSearch:{bookList:'@css:.item',name:'tag.a.0@text',bookUrl:'tag.a.0@href',author:'class.by@text##作者：'},
+      ruleBookInfo:{name:'h1@text',tocUrl:'#toc@href'},
+      ruleToc:{chapterList:'@XPath://div[@id="chapters"]/a',chapterName:'text',chapterUrl:'href'},
+      ruleContent:{content:'id.content@html'}};
+    const pages={'/rules.json':JSON.stringify(source),
+      '/search':'<div class="item"><a href="/book">长河</a><span class="by">作者：远山</span></div>',
+      '/book':'<h1>长河</h1><a id="toc" href="/list">目录</a>',
+      '/list':'<div id="chapters"><a href="/one">第一章</a><a href="/two">第二章</a></div>',
+      '/one':'<div id="content">河岸的风<br>故事开始<script>window.badSource=true</script></div>',
+      '/two':'<div id="content">远处的灯</div>'};
+    window.BookReaderNative={
+      fetchPage(id,url){window.bookReaderNativeResult(id,{url,html:pages[new URL(url).pathname]});},
+      setFullscreen(id,fullscreen){window.bookReaderNativeResult(id,{fullscreen});}
+    };
+    try{
+      click('.nav-item[data-page="store"]');await ready('#store-results [data-action="source-open"]');
+      click(innerWidth<=900?'#store-results [data-action="source-open"]':'.sources [data-action="source-open"]');
+      await ready('#source-data');
+      const transfer=new DataTransfer();
+      transfer.items.add(new File([JSON.stringify([source,source,{...source,searchUrl:'@js:bad()'}])],'rules.json',{type:'application/json'}));
+      const file=document.querySelector('#source-file');file.files=transfer.files;file.dispatchEvent(new Event('change'));
+      await until(()=>document.querySelector('#source-data').value);
+      click('[data-action="source-preview"]');await ready('#source-confirm');
+      assert(document.querySelectorAll('.import-source').length===3&&document.querySelectorAll('.import-source input:checked').length===1);
+      assert(document.querySelector('#dialog').scrollWidth<=document.querySelector('#dialog').clientWidth,'import overflow');
+      click('[data-action="source-select"]');await until(()=>document.querySelector('#source-confirm').disabled);
+      click('[data-action="source-select"]');await until(()=>!document.querySelector('#source-confirm').disabled);
+      click('#source-confirm');await ready('.recent');
+      assert((await storage.get('bookSources'))[0].legado.ruleContent.content==='id.content@html');
+      click(innerWidth<=900?'.page-heading [data-action="store-manage"]':'.sources [data-action="store-manage"]');
+      await ready('.managing .store-source');click('.sources [data-action="source-open"]');await ready('#source-data');
+      document.querySelector('#source-data').value=site+'rules.json';
+      click('[data-action="source-preview"]');await ready('#source-confirm');
+      assert(document.querySelector('#source-confirm').disabled,'duplicate should require opt-in');
+      click('[data-action="close-dialog"]');await until(()=>!document.querySelector('#dialog').open);
+      click('.sources [data-action="store-edit"]');await ready('#source-rule');
+      click('[data-action="source-save"]');await until(()=>!document.querySelector('#dialog').open);
+      click('.page-heading [data-action="store-manage"]');await ready('.store-layout:not(.managing)');
+      document.querySelector('#store-query').value='长河';click('[data-action="store-search"]');await ready('.store-book');
+      assert(document.querySelector('.store-book').textContent.includes('远山'));
+      click('[data-action="store-read"]');await until(()=>document.querySelector('.reader-text')?.textContent.includes('故事开始'));
+      assert(!window.badSource&&!document.querySelector('.reader-text').textContent.includes('badSource'));
+      click('.reader-foot [data-action="next-chapter"]');await until(()=>document.querySelector('.reader-text')?.textContent.includes('远处的灯'));
+      click('[data-action="exit-reader"]');await ready('.book-card');
+      const book=(await storage.all()).find(b=>b.sourceUrl===site+'book');
+      assert(book.chapters.every(c=>c.text)&&book.onlineSelectors.content.legado.content==='id.content@html');
+      click('[data-action="book-menu"][data-id="'+book.id+'"]');await ready('#dialog[open] [data-action="delete-book"]');
+      click('[data-action="delete-book"]');await ready('[data-action="confirm-delete"]');click('[data-action="confirm-delete"]');
+      await until(()=>!document.querySelector('.book-card [data-id="'+book.id+'"]'));
+      click('.nav-item[data-page="store"]');await ready('.store-layout');
+      click(innerWidth<=900?'.page-heading [data-action="store-manage"]':'.sources [data-action="store-manage"]');
+      await ready('.managing [data-action="store-delete"]');click('[data-action="store-delete"]');
+      await until(()=>!document.querySelector('.store-source'));
+      click('.page-heading [data-action="store-manage"]');await ready('.store-layout:not(.managing)');
+      click('.nav-item[data-page="library"]');await ready('.book-card');
+    }finally{window.BookReaderNative=previous;}
+  });
   await test('source form discovery skips account and external forms and prefers GET',()=>{
     const source={id:'test',name:'test',url:'https://books.example/',selectors:{}};
     const parse=html=>parseSourcePage(html,source.url,source,'山').form;

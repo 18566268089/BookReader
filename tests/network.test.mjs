@@ -59,6 +59,14 @@ function mockFetcher({dnsAnswers,responses}){
   return {fetchPage,calls};
 }
 
+test('source lists and JSON API pages are returned as text',async()=>{
+  for(const type of ['application/json; charset=utf-8','application/vnd.books+json']){
+    const body='[{"name":"长河"}]';
+    const {fetchPage}=mockFetcher({dnsAnswers:{},responses:{[source.href]:{status:200,body,headers:{'content-type':type}}}});
+    assert.equal((await fetchPage(source.href)).html,body);
+  }
+});
+
 test('POST searches keep the encoded body only on same-origin 307/308 and follow 302/303 as GET',async()=>{
   const start='https://books.example/search',search={referer:'https://books.example/',body:'key=%E4%B9%A6&type=title'};
   for(const status of [302,303,307,308]){

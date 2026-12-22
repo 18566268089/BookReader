@@ -12,7 +12,7 @@ export function createPageFetcher({lookup=dns.lookup,httpGet=http.get,httpsGet=h
  return function fetchPage(raw,search,redirects=0) {
   return new Promise((resolve,reject)=>{
     let url;try{url=new URL(safeHttpUrl(raw));validateTarget(url);}catch(e){reject(e);return;}
-    const headers={'User-Agent':'BookReader/0.1 (personal offline reading)','Accept':'text/html,application/xhtml+xml','Accept-Language':'zh-CN,zh;q=0.9,en;q=0.6','Accept-Encoding':'identity','Referer':new URL('.',url).href};
+    const headers={'User-Agent':'BookReader/0.1 (personal offline reading)','Accept':'text/html,application/xhtml+xml,application/json;q=0.9','Accept-Language':'zh-CN,zh;q=0.9,en;q=0.6','Accept-Encoding':'identity','Referer':new URL('.',url).href};
     let send=url.protocol==='https:'?httpsGet:httpGet;
     if(search){
       const referer=safeHttpUrl(search.referer);
@@ -40,7 +40,7 @@ export function createPageFetcher({lookup=dns.lookup,httpGet=http.get,httpsGet=h
       }
       if(status!==200){response.resume();reject(new Error(`网站返回 HTTP ${status}${[403,429].includes(status)?'，可能需要验证或限制访问':''}`));return;}
       const type=response.headers['content-type']||'';
-      if(type && !/text\/|application\/xhtml/i.test(type)){response.resume();reject(new Error('链接没有返回网页文本'));return;}
+      if(type && !/text\/|application\/(?:xhtml|json\b|[\w.-]+\+json\b)/i.test(type)){response.resume();reject(new Error('链接没有返回网页或 JSON 文本'));return;}
       const encoding=(response.headers['content-encoding']||'identity').trim().toLowerCase();
       const decoder=encoding==='gzip'?createGunzip():encoding==='deflate'?createInflate():encoding==='br'?createBrotliDecompress():null;
       if(encoding!=='identity'&&!decoder){response.resume();reject(new Error('网站返回了不支持的压缩格式：'+encoding));return;}

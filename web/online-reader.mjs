@@ -24,7 +24,7 @@ export function createOnlineChapterLoader(fetchChapter){
     if(!book.online||!chapter.url)throw new Error('本章没有可用的正文或在线地址');
     const key=`${book.id}\0${chapter.url}`;
     if(!pending.has(key)){
-      const task=Promise.resolve().then(()=>fetchChapter(chapter,book.onlineSelectors?.content||'')).then(loaded=>{
+      const task=Promise.resolve().then(()=>fetchChapter(chapter,book.onlineSelectors?.content||'',book)).then(loaded=>{
         if(!isChapterLoaded(loaded))throw new Error('未获取到章节正文，请重试');
         const current=book.chapters.find(c=>c.url===chapter.url);
         if(current)Object.assign(current,{...loaded,url:chapter.url});

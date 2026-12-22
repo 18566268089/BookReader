@@ -1,5 +1,6 @@
 import {createChapterPrefetcher} from './chapter-prefetch.mjs';
 import {createBookstore} from './bookstore.mjs';
+import {legadoChapter} from './legado.mjs';
 import {normalizeBookSource} from './book-sources.mjs';
 import {onlineBookFromCatalog,createOnlineChapterLoader,isChapterLoaded,cachedBookForExport} from './online-reader.mjs';
 import {ReaderPagination} from './reader-pagination.mjs';
@@ -38,7 +39,8 @@ const bookstore=createBookstore({recordDelete,storage,fetchPage,getCatalog,shell
   isVisible:()=>page==='store'&&!active,
   onImport:async(info,source,read)=>{
     const existing=books.find(b=>b.sourceUrl===info.sourceUrl);
-    const online=onlineBookFromCatalog(info,existing,source.selectors);
+    const rules=source.legado?.ruleContent;
+    const online=onlineBookFromCatalog(info,existing,rules?{content:{legado:rules}}:source.selectors);
     online.bookSourceId=source.id;
     if(existing)Object.assign(existing,online);else books.push(online);
     const book=existing||online;await persist(book);
@@ -394,7 +396,13 @@ function renderSettings(){
 function applyReaderSettings(){const el=document.querySelector('.reader');if(!el)return;el.dataset.theme=settings.theme;dialog.dataset.theme=settings.theme;el.dataset.mode=settings.mode;const themes={paper:['#f8f2e5','#302f29'],light:['#fffefa','#303930'],green:['#e4ecde','#344a37'],dark:['#152523','#c3c9bc']};const [bg,ink]=themes[settings.theme]||themes.paper;el.style.cssText=`--read-bg:${bg};--read-ink:${ink};--read-size:${settings.fontSize}px;--read-line:${settings.lineHeight};--read-width:${settings.width}px;--read-font:${settings.font==='sans'?'"Microsoft YaHei",system-ui':'var(--serif)'};--brightness:${settings.brightness/100}`;}
 let pagination=null,readerResizeObserver=null,chapterTurning=false;
 let chapterLoad=null,readerNavigation=0;
-const loadOnlineChapter=createOnlineChapterLoader((chapter,selector)=>getChapter(fetchPage,chapter,selector));
+const loadOnlineChapter=createOnlineChapterLoader((chapter,selector,book)=>{
+  if(selector?.legado){
+    const source=bookstore.sources.find(s=>s.id===book.bookSourceId);
+    return legadoChapter(fetchPage,chapter,source?.legado?.ruleContent||selector.legado);
+  }
+  return getChapter(fetchPage,chapter,selector);
+});
 const chapterPrefetch=createChapterPrefetcher({load:loadOnlineChapter,
   shouldRun:book=>books.includes(book)&&active===book.id&&!document.hidden&&!jobBusy&&isChapterLoaded(book.chapters[book.position.chapter]),
   persist:async book=>{if(books.includes(book)){await storage.save(book);if(active===book.id)updateReaderDownload();}},

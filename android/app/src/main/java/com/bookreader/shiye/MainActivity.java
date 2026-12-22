@@ -328,7 +328,12 @@ public class MainActivity extends Activity {
                 return fetch(new URL(url,location).toString(),redirects+1,deadline,status==307||status==308?form:null);
             }
             if(status!=200)throw new IOException(NetworkRetryPolicy.httpMessage(status));
-            String type=c.getContentType();if(type!=null&&!type.toLowerCase(Locale.ROOT).contains("text/")&&!type.toLowerCase(Locale.ROOT).contains("application/xhtml"))throw new IOException("链接没有返回网页文本");
+            String type=c.getContentType();
+            if(type!=null){
+                String mime=type.split(";",2)[0].trim().toLowerCase(Locale.ROOT);
+                if(!mime.startsWith("text/")&&!mime.startsWith("application/xhtml")&&!mime.equals("application/json")&&!mime.endsWith("+json"))
+                    throw new IOException("链接没有返回网页或 JSON 文本");
+            }
             String encoding=c.getContentEncoding();if(encoding==null)encoding="identity";
             InputStream body=c.getInputStream();
             if("gzip".equalsIgnoreCase(encoding))body=new GZIPInputStream(body);
