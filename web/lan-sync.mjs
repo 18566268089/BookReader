@@ -17,7 +17,7 @@ export function createLanSync({background,idle,atSettings,snapshot,validate,appl
     (document.hidden?(approved||autoEnabled()):(atSettings()||autoEnabled()));
   function html(){
     return `<div id="lan-sync" class="setting-group">
-      <div class="row between wrap"><h3>局域网同步</h3>${button('toggle',prefs.enabled?'关闭同步':'开启同步',busy?'disabled':'',prefs.enabled?'secondary':'primary')}</div>
+      <div class="row between wrap"><h3>同一网络的设备</h3>${button('toggle',prefs.enabled?'关闭同步':'开启同步',busy?'disabled':'',prefs.enabled?'secondary':'primary')}</div>
       <p>在同一网络的两台设备上打开拾页，双向合并书架、正文、阅读进度、收藏、书签、笔记和书源。阅读偏好各自保留。</p>
       ${prefs.enabled?`<div class="lan-options">
         <label class="row"><input type="checkbox" data-action="lan-auto" ${prefs.auto?'checked':''} ${busy?'disabled':''}>自动同步已配对设备</label>
@@ -30,6 +30,7 @@ export function createLanSync({background,idle,atSettings,snapshot,validate,appl
     </div>`;
   }
   function update(reset=false){
+    document.querySelectorAll?.('[data-hint="lan"]').forEach(el=>el.textContent=prefs.enabled?prefs.paired.length+' 台已配对':'已关闭');
     background.track('lan',approved,autoEnabled());
     let root=document.querySelector('#lan-sync');if(!root)return;
     if(reset){root.outerHTML=html();root=document.querySelector('#lan-sync');}
@@ -57,7 +58,7 @@ export function createLanSync({background,idle,atSettings,snapshot,validate,appl
       pending=()=>{pending=null;resolve(true);closeDialog();};
       dialog.addEventListener('close',()=>{clearTimeout(timer);pending=null;resolve(false);},{once:true});
       const prompt=peer.paired?'<p>已配对设备请求双向同步书库和书源。</p>':
-        `<p>请核对两台设备上的数字。确认后会互相传送书籍、进度、笔记和书源。</p><div id="lan-code">${peer.code}</div><p>数字不一致或不认识此设备，请取消。</p>`;
+        `<p>请核对两台设备上的数字。确认后会互相传送书籍、进度、笔记和书源。</p><div id="lan-code">${[...String(peer.code)].map(n=>`<span>${e(n)}</span>`).join('')}</div><p>数字不一致或不认识此设备，请取消。</p>`;
       showDialog('确认局域网同步',`<p>${label(peer.id)} · ${e(ip)}</p>`+prompt,
         button('cancel','取消')+button('approve',peer.paired?'开始同步':'数字一致，开始同步','','primary'));
     });
@@ -149,6 +150,7 @@ export function createLanSync({background,idle,atSettings,snapshot,validate,appl
     setInterval(scan,2000);scan();
   }
   return {html,init,
+    get summary(){return prefs.enabled?prefs.paired.length+' 台已配对':'已关闭';},
     backgroundTick:scan,
     stopBackground(){stop().catch(console.error);},
     get busy(){return busy;},refresh(){update();scan();},actions:{

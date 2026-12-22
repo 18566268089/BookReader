@@ -41,7 +41,7 @@ public final class SyncService extends Service {
         String text=(flags&1)!=0?"正在同步 GitHub 云备份":(flags&2)!=0?"正在同步局域网书库":"等待下一次自动同步";
         Notification.Builder builder=new Notification.Builder(this,CHANNEL);
         if(Build.VERSION.SDK_INT>=31)builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
-        return builder.setSmallIcon(R.drawable.ic_book)
+        return builder.setSmallIcon(R.drawable.ic_sync_status).setColor(0xff126453)
             .setContentTitle("拾页 · 后台同步").setContentText(text).setContentIntent(open)
             .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE)
             .addAction(new Notification.Action.Builder(null,"停止本次后台同步",stop).build()).build();

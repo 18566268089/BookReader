@@ -16,12 +16,43 @@ try{
   await ready('.book-card');
   await test('cloud settings and update controls are reachable without overflowing',async()=>{
     click('[data-page="settings"]');await ready('#cloud-repo');
-    assert(document.querySelector('#reader-updates [data-action="cloud-check"]'));
+    const visible=s=>document.querySelector(s)?.getBoundingClientRect().width>0;
+    click('.pref-links [data-pref="cloud"]');await until(()=>visible('.cloud-home'));
+    click('.cloud-home [data-pref="connection"]');await until(()=>visible('#cloud-token'));
+    assert(!visible('#cloud-auto'),'backup options overlap credentials');
+    click('[data-action="cloud-reveal"]');await until(()=>document.querySelector('#cloud-token').type==='text');
+    click('[data-action="cloud-reveal"]');await until(()=>document.querySelector('#cloud-token').type==='password');
+    assert(window.bookReaderBack()&&visible('.cloud-home'),'back must return to GitHub settings');
+    click('.cloud-home [data-pref="options"]');await until(()=>visible('#cloud-includeBooks'));
+    assert(!visible('#cloud-token'));
+    window.bookReaderBack();
+    if(window.innerWidth<=900)window.bookReaderBack();
+    click('.pref-links [data-pref="updates"]');
+    await until(()=>visible('#reader-updates [data-action="cloud-check"]'));
     assert(document.querySelector('#cloud-pass').type==='password');
     assert(document.querySelector('#cloud-token').type==='password');
     assert(!document.querySelector('#cloud-auto').checked);
     assert(document.documentElement.scrollWidth<=window.innerWidth,'settings overflow');
     click('[data-page="library"]');await ready('.book-card');
+  });
+  await test('shelf tools and import navigation work in both layouts',async()=>{
+    click('#sort');await ready('[data-sort="title"]');
+    click('[data-sort="title"]');await until(()=>document.querySelector('#sort')?.textContent==='书名排序');
+    click('#sort');await ready('[data-sort="recent"]');click('[data-sort="recent"]');
+    await until(()=>!document.querySelector('#dialog').open);
+    if(innerWidth<=900){click('[data-action="find-books"]');await ready('.searching');}
+    const input=document.querySelector('#library-query');
+    assert(input.offsetWidth>0,'search is hidden');
+    input.value='山间来信';input.dispatchEvent(new Event('input',{bubbles:true}));
+    assert(document.querySelectorAll('.compact .book-card').length===1);
+    click('.nav-item[data-page="online"]');await ready('.import-layout');
+    if(innerWidth<=900){
+      assert(document.querySelector('.file-tile').offsetWidth>0);
+      click('.option[data-view="link"]');
+    }
+    await until(()=>document.querySelector('#source-url')?.offsetWidth>0);
+    assert(document.documentElement.scrollWidth<=innerWidth);
+    click('.nav-item[data-page="library"]');await ready('.book-card');
   });
   await test('Sudugu chapter pagination retains a short terminal page without accepting a short first page',async()=>{
     const url='https://www.sudugu.cc/220/212994.html';
@@ -54,6 +85,15 @@ try{
       await until(()=>footer.getBoundingClientRect().bottom<=window.innerHeight+1);
       assert(document.documentElement.scrollWidth<=window.innerWidth);
       assert(footer.scrollWidth<=footer.clientWidth,'Chapter buttons overflow the footer');
+      const viewport=document.querySelector('#reader-scroll');
+      const height=viewport.clientHeight;
+      click('.tool-strip [data-action="night"]');await ready('.reader[data-theme="dark"]');
+      click('.tool-strip [data-action="night"]');await ready('.reader[data-theme="paper"]');
+      click('.tool-strip [data-action="reader-settings"]');await ready('#font-size');
+      click('#dialog [data-value="page"]');await ready('.reader[data-mode="page"]');
+      click('#dialog [data-action="close-dialog"]');await until(()=>!document.querySelector('#dialog').open);
+      click('[data-action="fullscreen"]');await ready('.reading-immersive');
+      assert(height===viewport.clientHeight,'toolbar toggle resized the reading viewport');
       click('[data-action="exit-reader"]');await ready('.book-card');
     });
   }else{

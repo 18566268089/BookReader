@@ -72,11 +72,11 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if(Build.VERSION.SDK_INT>=33){backCallback=this::onBackPressed;getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,backCallback);}
-        getWindow().setStatusBarColor(Color.rgb(245,244,238));
-        getWindow().setNavigationBarColor(Color.rgb(245,244,238));
+        getWindow().setStatusBarColor(Color.rgb(249,248,244));
+        getWindow().setNavigationBarColor(Color.rgb(249,248,244));
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         fullscreen=state!=null&&state.getBoolean("readerFullscreen",false);
-        viewport=new FrameLayout(this);viewport.setBackgroundColor(Color.rgb(245,244,238));
+        viewport=new FrameLayout(this);viewport.setBackgroundColor(Color.rgb(249,248,244));
         readerUserAgent=WebSettings.getDefaultUserAgent(this);
         web=new WebView(this);viewport.addView(web,new FrameLayout.LayoutParams(-1,-1));setContentView(viewport);
         // Resize the WebView's actual viewport. WebView.setPadding does not

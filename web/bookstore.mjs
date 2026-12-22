@@ -1,6 +1,7 @@
 import {escapeHtml as e} from './core.mjs';
 import {normalizeBookSource,searchBookSources} from './book-sources.mjs';
 import {SearchPageCache} from './search-page-cache.mjs';
+import {icon,cover,searchBox,ib} from './ui.mjs';
 
 export function createBookstore({storage,fetchPage,getCatalog,shell,heading,showDialog,closeDialog,toast,isVisible,onImport,recordDelete,parseSearchPage}){
   let sources=[],keyword='',results=[],statuses=[],busy=false,generation=0;
@@ -8,19 +9,38 @@ export function createBookstore({storage,fetchPage,getCatalog,shell,heading,show
   const importing=new Set(),importErrors=new Map();
   const button=(action,label,attrs='',cls='secondary')=>`<button class="${cls}" data-action="store-${action}" ${attrs}>${label}</button>`;
   const refresh=()=>{if(isVisible())render();};
+  let managing=false,recent=[];
   function render(){
-    shell(heading('书城','优先搜索你添加的书源，找到后加入书库或直接在线阅读。')+`
-      <section class="panel"><div class="input-row"><input id="store-query" type="search" value="${e(keyword)}" placeholder="输入书名或作者" aria-label="搜索书名或作者">${button('search',busy?'重新搜索':'搜索书籍','','primary')}${busy?button('stop','停止'):''}</div><p class="help">${sources.filter(s=>s.enabled).length} 个已启用书源 · 按下方书源顺序显示结果，不使用公共搜索引擎。</p></section>
-      <section id="store-results">${resultMarkup()}</section>
-      <section class="panel"><div class="row between wrap"><h2>我的书源</h2>${button('add','添加书源','','primary')}</div><p class="help">填写静态小说网站链接即可尝试识别搜索入口，也可补充搜索链接和解析规则。上移、下移可调整优先级。</p>
-      ${sources.length?sources.map((source,i)=>`<div class="store-source"><div class="grow"><strong>${e(source.name)}</strong> <span class="badge">${source.enabled?'已启用':'已停用'}</span><div class="help">${e(source.url)}</div></div><div class="row wrap">${button('edit','编辑',`data-id="${source.id}"`)}${button('toggle',source.enabled?'停用':'启用',`data-id="${source.id}"`)}${button('up','↑',`data-id="${source.id}" aria-label="上移书源" ${i===0?'disabled':''}`)}${button('down','↓',`data-id="${source.id}" aria-label="下移书源" ${i===sources.length-1?'disabled':''}`)}${button('delete','删除',`data-id="${source.id}"`,'danger')}</div></div>`).join(''):'<div class="empty"><h3>先添加一个书源</h3><p>书源是你希望搜索和阅读的小说网站。</p></div>'}</section>`);
+    const enabled=sources.filter(s=>s.enabled).length;
+    const add=button('add',icon('plus')+'添加书源','','primary');
+    const manage=button('manage',icon('settings')+'管理书源','','link-btn');
+    shell(heading(managing?ib('store-manage','返回','back')+'管理书源':'书城',managing?add:`<span class="mobile">${manage}</span><span class="desktop">${add}</span>`)+`
+      <div class="store-layout ${managing?'managing':''}"><div class="store-search">
+        <div class="input-row">${searchBox('store-query',keyword,'搜索书名或作者')}${busy?button('stop','停止'):button('search','搜索','','primary')}</div>
+        <section id="store-results">${resultMarkup()}</section></div>
+        <section class="panel sources"><div class="row between"><h2>我的书源</h2><small>${enabled} 个已启用</small></div>
+          <p class="help">按顺序搜索已启用的书源。${managing?'可调整顺序或编辑识别规则。':''}</p>
+          ${sources.map((source,i)=>{
+            const attrs=`data-id="${e(source.id)}"`;
+            const move=(name,label,disabled)=>button(name,icon(name==='up'?'back':'right'),`${attrs} title="${label}" aria-label="${label}" ${disabled?'disabled':''}`,'icon-btn move');
+            return `<div class="store-source">
+              <div class="row">${icon('book')}${button('edit',`<strong>${e(source.name)}</strong><small>${managing?e(source.url):source.enabled?'已启用':'已停用'}</small>`,attrs,'grow source-name')}
+              ${button('toggle','',`${attrs} role="switch" aria-label="启用 ${e(source.name)}" aria-checked="${source.enabled}"`,'toggle')}</div>
+              ${managing?`<div class="row">${button('edit','编辑',attrs,'link-btn grow')}${move('up','上移书源',i===0)}${move('down','下移书源',i===sources.length-1)}${button('delete',icon('trash'),attrs+' aria-label="删除书源"','icon-btn error-text')}</div>`:''}
+            </div>`;
+          }).join('')||'<p>添加静态小说网站，自动识别搜索入口。</p>'}
+          ${managing?'':manage}</section></div>`);
   }
   function resultMarkup(){
-    if(!keyword)return '<div class="panel"><p>添加书源后，输入书名或作者开始搜索。</p></div>';
-    return `<section class="panel"><h2>${busy?'正在搜索…':`搜索结果 · ${results.length} 本`}</h2>
-      <div class="store-status">${statuses.map(s=>`<p class="help ${s.state==='error'?'error-text':''}">${e(s.sourceName)}：${e(s.message||(s.state==='searching'?'正在搜索…':'等待搜索'))}</p>`).join('')}</div>
+    if(!sources.some(s=>s.enabled))return `<div class="empty"><div class="store-emblem">${icon('store')}</div><h2>${sources.length?'请先启用书源':'先添加一个书源'}</h2>
+      <p>添加你常用的小说网站，再搜索书名或作者。</p>
+      ${sources.length?button('manage','管理书源','','primary'):button('add','添加书源','','primary')}</div>`;
+    if(!keyword)return `<div class="recent"><div class="row between"><h3>最近搜索</h3>${recent.length?ib('store-clear','清空最近搜索','trash'):''}</div>
+      <div class="row wrap">${recent.map((s,i)=>button('recent',e(s),`data-index="${i}"`)).join('')||'<small>输入书名或作者，开始搜索。</small>'}</div></div>`;
+    return `<section><div class="row between wrap"><h3>${busy?'正在搜索…':`搜索结果 · ${results.length} 本`}</h3>
+      <details class="store-status"><summary>书源搜索状态 · ${statuses.length}</summary>${statuses.map(s=>`<p class="help ${s.state==='error'?'error-text':''}">${e(s.sourceName)} · ${e(s.message||(s.state==='searching'?'正在搜索…':'等待搜索'))}</p>`).join('')}</details></div>
       ${results.map(book=>{const key=book.sourceId+':'+book.url,attrs=`data-source="${book.sourceId}" data-url="${e(book.url)}" ${importing.has(key)?'disabled':''}`;
-        return `<article class="store-book"><div class="grow"><h3>${e(book.title)}</h3><p class="help">${e(book.author||'作者待目录解析')} · ${e(book.sourceName)}</p>${importErrors.has(key)?`<p class="error-text small">${e(importErrors.get(key))}</p>`:''}</div><div class="row wrap">${button('import',importing.has(key)?'正在解析…':'加入书库',attrs)}${button('read','在线阅读',attrs,'primary')}</div></article>`;}).join('')}
+        return `<article class="store-book">${cover(book)}<div class="grow"><h3>${e(book.title)}</h3><p class="help">${e(book.author||'作者待目录解析')} · ${e(book.sourceName)}</p>${importErrors.has(key)?`<p class="error-text small">${e(importErrors.get(key))}</p>`:''}</div><div class="row wrap">${button('import',importing.has(key)?'正在解析…':'加入书架',attrs)}${button('read','在线阅读',attrs,'primary')}</div></article>`;}).join('')}
       ${!busy&&!results.length?'<p class="help">暂无匹配结果。可换个关键词，或编辑书源的搜索入口及结果选择器。</p>':''}</section>`;
   }
   function updateResults(){const el=document.querySelector('#store-results');if(isVisible()&&el)el.innerHTML=resultMarkup();}
@@ -33,6 +53,8 @@ export function createBookstore({storage,fetchPage,getCatalog,shell,heading,show
     if(!query){toast('请输入书名或作者');return;}
     if(query.length>100){toast('搜索关键词请控制在 100 个字以内');return;}
     if(!sources.some(s=>s.enabled)){toast('请先添加并启用书源');return;}
+    recent=[query,...recent.filter(s=>s!==query)].slice(0,8);
+    try{localStorage.setItem('store-recent',JSON.stringify(recent));}catch{}
     keyword=query;busy=true;results=[];statuses=[];importErrors.clear();const token=++generation;
     const pages=new SearchPageCache();searchPages=pages;refresh();
     try{
@@ -53,10 +75,20 @@ export function createBookstore({storage,fetchPage,getCatalog,shell,heading,show
     finally{importing.delete(key);updateResults();}
   }
   return {
+    resetSearch(){
+      if(!keyword)return;
+      generation++;busy=false;keyword='';results=[];statuses=[];
+      render();document.querySelector('#store-query')?.focus();
+    },
     render,get sources(){return sources;},
-    async load(){const saved=await storage.get('bookSources');if(Array.isArray(saved))sources=saved.map(normalizeBookSource);},
+    back(){if(!managing)return false;managing=false;render();return true;},
+    async load(){try{const values=JSON.parse(localStorage.getItem('store-recent'));if(Array.isArray(values))recent=values.filter(s=>typeof s==='string').slice(0,8);}catch{}
+      const saved=await storage.get('bookSources');if(Array.isArray(saved))sources=saved.map(normalizeBookSource);},
     async replaceSources(saved){if(saved!==undefined){sources=saved.map(normalizeBookSource);await changed();}},
     actions:{
+      'store-manage'(){managing=!managing;render();window.scrollTo(0,0);},
+      'store-clear'(){recent=[];try{localStorage.removeItem('store-recent');}catch{}render();},
+      'store-recent'(el){document.querySelector('#store-query').value=recent[Number(el.dataset.index)];return search();},
       'store-search':search,'store-stop'(){generation++;busy=false;refresh();},
       'store-add':()=>edit(), 'store-edit':el=>edit(sources.find(s=>s.id===el.dataset.id)),
       async 'store-save'(){
