@@ -55,6 +55,55 @@ try{
     click('.page-heading [data-action="store-manage"]');await ready('.store-layout:not(.managing)');
     click('.nav-item[data-page="library"]');await ready('.book-card');
   });
+  await test('POST form search and live source status leave the results in place',async()=>{
+    const previous=window.BookReaderNative,site='https://www.abcmoban.net/';
+    const form='<header><form action="/search" method="POST"><input name="searchkey"><input type="hidden" name="action" value="search"><select name="type"><option value="title">书名</option></select><input type="radio" name="kind" value="book" checked><button type="submit" name="go" value="1">搜索</button></form></header>';
+    const keyword='诡秘之主';
+    let submit,finish;
+    window.BookReaderNative={
+      fetchPage(id,url){window.bookReaderNativeResult(id,{url,html:form});},
+      postSearch(id,url,referer,body){
+        submit={url,referer,params:new URLSearchParams(body)};
+        finish=()=>window.bookReaderNativeResult(id,{url,html:Array.from({length:9},(_,i)=>'<article><a href="/book/'+i+'">'+keyword+' '+i+'</a></article>').join('')});
+      }
+    };
+    try{
+      click('.nav-item[data-page="store"]');await ready('#store-results [data-action="store-add"]');
+      click('#store-results [data-action="store-add"]');await ready('#store-source-url');
+      document.querySelector('#store-source-url').value=site;
+      document.querySelector('#store-source-name').value='ABC小说';
+      click('[data-action="store-save"]');await ready('.recent');
+      document.querySelector('#store-query').value=keyword;
+      click('[data-action="store-search"]');await until(()=>!!submit);
+      assert(submit.url===site+'search'&&submit.referer===site);
+      assert(submit.params.get('searchkey')===keyword&&submit.params.get('action')==='search');
+      assert(submit.params.get('kind')==='book'&&submit.params.get('type')==='title'&&submit.params.get('go')==='1');
+      click('.store-status');await ready('#dialog[open] #store-status-list');
+      finish();await until(()=>document.querySelector('#store-status-list')?.textContent.includes('找到 9 本书'));
+      click('[data-action="close-dialog"]');await until(()=>!document.querySelector('#dialog').open);
+      const positions=()=>['.store-results-head h3','.store-status','.store-book'].map(selector=>{
+        const {x,y}=document.querySelector(selector).getBoundingClientRect();return [x,y];
+      });
+      const before=JSON.stringify(positions());
+      click('.store-status');await ready('#dialog[open] #store-status-list');
+      assert(JSON.stringify(positions())===before,'Source status moved the header or results');
+      click('[data-action="close-dialog"]');await until(()=>!document.querySelector('#dialog').open);
+      assert(JSON.stringify(positions())===before,'Closing status moved results');
+      click(innerWidth<=900?'.page-heading [data-action="store-manage"]':'.sources [data-action="store-manage"]');
+      await ready('.managing [data-action="store-delete"]');click('[data-action="store-delete"]');
+      await until(()=>!document.querySelector('.store-source'));
+      click('.page-heading [data-action="store-manage"]');await ready('.store-layout:not(.managing)');
+      click('.nav-item[data-page="library"]');await ready('.book-card');
+    }finally{window.BookReaderNative=previous;}
+  });
+  await test('source form discovery skips account and external forms and prefers GET',()=>{
+    const source={id:'test',name:'test',url:'https://books.example/',selectors:{}};
+    const parse=html=>parseSourcePage(html,source.url,source,'山').form;
+    const query='<input type="search" name="q">';
+    assert(!parse('<form method="post" action="https://other.example/">'+query+'</form>'));
+    assert(!parse('<form method="post">'+query+'<input type="password"></form>'));
+    assert(parse('<form method="post">'+query+'</form><form method="get">'+query+'</form>').method==='get');
+  });
   await test('shelf tools and import navigation work in both layouts',async()=>{
     click('#sort');await ready('[data-sort="title"]');
     click('[data-sort="title"]');await until(()=>document.querySelector('#sort')?.textContent==='书名排序');

@@ -28,6 +28,38 @@ export function sourceSearchUrl(source,keyword,form){
   url.searchParams.set(form.queryName,keyword);
   return url.href;
 }
+// TextEncoder only writes UTF-8. Build the two-byte GBK table on demand for legacy forms.
+let gbkCodes;
+function encodeForm(params,charset){
+  if(!/^gb(?:k|2312|18030)/i.test(charset))return params.toString();
+  if(!gbkCodes){
+    gbkCodes=new Map();
+    const decoder=new TextDecoder('gbk'),pair=new Uint8Array(2);
+    for(let hi=0x81;hi<=0xfe;hi++)for(let lo=0x40;lo<=0xfe;lo++){
+      if(lo===0x7f)continue;
+      pair[0]=hi;pair[1]=lo;
+      const char=decoder.decode(pair);
+      if(char!=='�')gbkCodes.set(char,'%'+hi.toString(16)+'%'+lo.toString(16));
+    }
+  }
+  const encode=value=>Array.from(value,char=>{
+    if(char.charCodeAt(0)<128)return new URLSearchParams([['',char]]).toString().slice(1);
+    return gbkCodes.get(char)||encodeURIComponent('&#'+char.codePointAt(0)+';');
+  }).join('');
+  return [...params].map(([name,value])=>encode(name)+'='+encode(value)).join('&');
+}
+function searchRequest(base,source,keyword,form){
+  const url=sourceSearchUrl({...source,url:base},keyword,form);
+  if(url)return {url};
+  if(form?.method!=='post')return null;
+  const action=safeHttpUrl(form.action||base,base);
+  if(new URL(action).origin!==new URL(base).origin)throw new Error('搜索表单必须与书源页面同源');
+  const params=new URLSearchParams(form.fields);
+  params.set(form.queryName,keyword);
+  const body=encodeForm(params,form.charset);
+  if(body.length>4096)throw new Error('搜索表单过长，请检查书源');
+  return {url:action,search:{referer:base,body}};
+}
 export function collectDetailResult({title='',author='',chapterCount=0,selfLink=false,novelMetadata=false},base,source,keyword){
   if(new URL(base).pathname==='/'||chapterCount<2||(!selfLink&&!novelMetadata))return null;
   title=title.trim();author=author.trim();
@@ -57,18 +89,33 @@ export function parseSourcePage(html,base,source,keyword){
     if(!/^(?:搜索小说|小说搜索|站内搜索|搜书|搜索)$/.test(a.textContent.trim()))continue;
     try{const url=safeHttpUrl(a.getAttribute('href'),base);if(new URL(url).origin===new URL(base).origin&&url!==safeHttpUrl(base)){searchPageUrl=url;break;}}catch{}
   }
-  doc.querySelectorAll('script,style,iframe,noscript,nav,header,footer').forEach(n=>n.remove());
-  // Search forms may live in a header, so inspect the original document separately.
-  const forms=new DOMParser().parseFromString(html,'text/html').querySelectorAll('form');
-  let form=null,postOnly=false;
-  for(const item of forms){
-    const query=[...item.querySelectorAll('input[name]')].find(n=>n.name&&(/^(?:searchkey|keyword|keywords|key|q|s|wd|search|query|searchword|searchtxt|bookname|search_key)$/i.test(n.name)||n.type==='search'));
+  // Inspect forms before removing site navigation. Never submit login or upload forms.
+  let form=null;
+  for(const item of doc.querySelectorAll('form')){
+    if(item.querySelector('input[type=password],input[type=file]'))continue;
+    const query=[...item.querySelectorAll('input[name]:enabled')].find(n=>n.name&&(n.type==='search'||n.type==='text'&&/^(?:searchkey|keyword|keywords|key|q|s|wd|search|query|searchword|searchtxt|bookname|search_key)$/i.test(n.name)));
     if(!query)continue;
     let action;try{action=safeHttpUrl(item.getAttribute('action')||base,base);}catch{continue;}
-    const candidate={action,method:item.getAttribute('method')||'get',queryName:query.name,
-      fields:[...item.querySelectorAll('input[type=hidden][name]')].map(n=>[n.name,n.value])};
-    if(candidate.method.toLowerCase()==='get'){form=candidate;break;}postOnly=true;
+    if(new URL(action).origin!==new URL(base).origin)continue;
+    const method=(item.getAttribute('method')||'get').trim().toLowerCase();
+    if(method!=='get'&&method!=='post')continue;
+    if(method==='post'&&item.enctype!=='application/x-www-form-urlencoded')continue;
+    const fields=[];
+    for(const field of item.querySelectorAll('input[name]:enabled,select[name]:enabled')){
+      if(!field.name||field.name===query.name)continue;
+      if(field.tagName==='SELECT'){
+        for(const option of field.selectedOptions)if(!option.disabled)fields.push([field.name,option.value]);
+      }else if(field.type==='hidden'||field.checked)fields.push([field.name,field.value]);
+    }
+    const submit=item.querySelector('input[type=submit]:enabled,button[type=submit]:enabled,button:not([type]):enabled');
+    if(method==='post'&&submit?.name)fields.push([submit.name,submit.value]);
+    const charset=item.getAttribute('accept-charset')||doc.querySelector('meta[charset]')?.getAttribute('charset')||
+      doc.querySelector('meta[http-equiv="content-type" i]')?.content.match(/charset\s*=\s*([\w-]+)/i)?.[1]||'utf-8';
+    const candidate={action,method,queryName:query.name,fields,charset};
+    if(method==='get'){form=candidate;break;}
+    form??=candidate;
   }
+  doc.querySelectorAll('script,style,iframe,noscript,nav,header,footer').forEach(n=>n.remove());
   let anchors;
   try{anchors=doc.querySelectorAll(source.selectors?.result||'a[href]');}catch{throw new Error('搜索结果 CSS 选择器无效，请编辑书源');}
   const records=[...anchors].map(item=>{
@@ -87,7 +134,7 @@ export function parseSourcePage(html,base,source,keyword){
     author:doc.querySelector('meta[property="og:novel:author"],meta[name="og:novel:author"]')?.content||doc.body?.textContent.match(/作者\s*[:：]\s*([^\s]{1,30})/)?.[1]||'',
     chapterCount,selfLink,novelMetadata:!!nameMeta},base,source,keyword);
   const results=collectSourceResults(records,base,source,keyword);
-  return {results:detail?[detail,...results.filter(r=>r.url!==detail.url)]:results,form,postOnly,searchPageUrl};
+  return {results:detail?[detail,...results.filter(r=>r.url!==detail.url)]:results,form,searchPageUrl};
 }
 export async function searchBookSources(sources,keyword,{fetchPage,parsePage=parseSourcePage,onUpdate=()=>{},shouldStop=()=>false}={}){
   const enabled=sources.filter(s=>s.enabled),groups=new Map(),statuses=new Map();let cursor=0;
@@ -97,26 +144,26 @@ export async function searchBookSources(sources,keyword,{fetchPage,parsePage=par
       const source=enabled[cursor++];statuses.set(source.id,{state:'searching'});
       if(!shouldStop())onUpdate(snapshot());
       try{
-        let target=sourceSearchUrl(source,keyword);
+        let target=searchRequest(source.url,source,keyword);
         if(!target){
           const home=await fetchPage(source.url);if(shouldStop())return;
           let base=home.url||source.url,parsed=parsePage(home.html,base,source,keyword);
-          target=sourceSearchUrl({...source,url:base},keyword,parsed.form);
+          target=searchRequest(base,source,keyword,parsed.form);
           if(!target&&parsed.searchPageUrl){
             const entry=safeHttpUrl(parsed.searchPageUrl,base);
             if(new URL(entry).origin!==new URL(base).origin)throw new Error('搜索入口不在书源网站内');
             const search=await fetchPage(entry);if(shouldStop())return;
             base=search.url||entry;parsed=parsePage(search.html,base,source,keyword);
-            target=sourceSearchUrl({...source,url:base},keyword,parsed.form);
+            target=searchRequest(base,source,keyword,parsed.form);
           }
           if(!target){
             groups.set(source.id,parsed.results);
-            statuses.set(source.id,{state:'done',message:parsed.results.length?'已匹配书源页面中的书籍':parsed.postOnly?'网站仅提供 POST 搜索，请配置可用的 GET 搜索链接':'未找到匹配书籍或可识别的搜索入口，可填写搜索链接'});
+            statuses.set(source.id,{state:'done',message:parsed.results.length?'已匹配书源页面中的书籍':'未找到匹配书籍或可识别的搜索入口，可填写搜索链接'});
             if(!shouldStop())onUpdate(snapshot());continue;
           }
         }
-        const response=await fetchPage(target);if(shouldStop())return;
-        const parsed=parsePage(response.html,response.url||target,source,keyword);
+        const response=await fetchPage(target.url,target.search);if(shouldStop())return;
+        const parsed=parsePage(response.html,response.url||target.url,source,keyword);
         const empty=/^(?:www\.)?sudugu\.cc$/i.test(new URL(source.url).hostname)?'未找到结果，请输入完整书名；速读谷不支持模糊搜索':'未找到匹配书籍；如网站有结果，请设置结果 CSS 选择器';
         groups.set(source.id,parsed.results);statuses.set(source.id,{state:'done',message:parsed.results.length?`找到 ${parsed.results.length} 本书`:empty});
       }catch(error){statuses.set(source.id,{state:'error',message:error.message});}

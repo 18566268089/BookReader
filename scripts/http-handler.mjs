@@ -42,7 +42,7 @@ export function createHandler({root,port,fetchRemote=fetchPage,getStatus}) {
       pending++;
       try{
         let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)throw new Error('请求过长');}
-        const data=JSON.parse(body);send(200,await fetchRemote(data.url));
+        const data=JSON.parse(body);send(200,await fetchRemote(data.url,data.search));
       }catch(error){send(400,{error:error.message,...(error.code==='ERR_RESTRICTED_ADDRESS'?{code:error.code}:{})});}finally{pending--;}
       return;
     }

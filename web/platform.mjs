@@ -50,11 +50,15 @@ export function narrate(text,rate){
   return new Promise((resolve,reject)=>{const utter=new SpeechSynthesisUtterance(text);utter.lang='zh-CN';utter.rate=rate;utter.onend=resolve;utter.onerror=()=>reject(new Error('朗读不可用，请检查系统中文语音包'));window.speechSynthesis.speak(utter);});
 }
 export function stopNarration(){window.speechSynthesis?.cancel();if(window.BookReaderNative?.stopSpeech)nativeCall('stopSpeech',[]).catch(()=>{});}
-export async function fetchPage(url){
-  if(window.BookReaderNative)return nativeCall('fetchPage',[url],35000);
+export async function fetchPage(url,search){
+  if(window.BookReaderNative){
+    if(!search)return nativeCall('fetchPage',[url],35000);
+    if(!window.BookReaderNative.postSearch)throw new Error('请更新 APK 后使用表单搜索');
+    return nativeCall('postSearch',[url,search.referer,search.body],35000);
+  }
   await checkBackend();
   try{
-    const response=await fetch('/api/fetch',{method:'POST',headers:{'Content-Type':'application/json','X-BookReader':'1'},body:JSON.stringify({url}),signal:AbortSignal.timeout(30000)});
+    const response=await fetch('/api/fetch',{method:'POST',headers:{'Content-Type':'application/json','X-BookReader':'1'},body:JSON.stringify({url,search}),signal:AbortSignal.timeout(30000)});
     const result=await response.json();if(!response.ok)throw Object.assign(new Error(result.error||'抓取失败'),{code:result.code});return result;
   }catch(e){if(e.name==='TimeoutError')throw new Error('请求超时，请检查网络');throw e;}
 }

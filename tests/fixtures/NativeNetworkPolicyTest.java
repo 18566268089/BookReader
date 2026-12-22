@@ -1,10 +1,31 @@
 import com.bookreader.shiye.NetworkRetryPolicy;
+import com.bookreader.shiye.SearchForm;
 import java.io.*;
 import java.net.*;
 import javax.net.ssl.*;
 
 public class NativeNetworkPolicyTest {
+    static class Capture extends HttpURLConnection {
+        final ByteArrayOutputStream body=new ByteArrayOutputStream();
+        Capture(String url) throws Exception {super(new URL(url));}
+        public OutputStream getOutputStream(){return body;}
+        public boolean usingProxy(){return false;}
+        public void disconnect(){}
+        public void connect(){}
+    }
     public static void main(String[] args) throws Exception {
+        String query="searchkey=%E4%B9%A6&searchtype=title";
+        SearchForm form=new SearchForm("https://books.example/",query);
+        Capture search=new Capture("https://books.example/find");
+        form.submit(search);
+        if(!"POST".equals(search.getRequestMethod())||!query.equals(search.body.toString("US-ASCII"))
+            ||!"application/x-www-form-urlencoded".equals(search.getRequestProperty("Content-Type")))
+            throw new AssertionError("Wrong search submission");
+        for(String target:new String[]{"https://other.example/","http://books.example/","https://books.example:80/"}){
+            Capture foreign=new Capture(target);
+            try{form.submit(foreign);throw new AssertionError("Foreign search target");}
+            catch(IOException expected){if(foreign.body.size()!=0)throw new AssertionError("Leaked search");}
+        }
         IOException[] retry={new SocketException("Connection reset"),new SocketTimeoutException("timeout"),new EOFException(),new IOException("ECONNRESET"),new IOException("unexpected end of stream")};
         for(IOException error:retry)if(!NetworkRetryPolicy.isRetryable(error))throw new AssertionError("Expected retry: "+error);
         IOException[] fail={new SSLHandshakeException("Certificate invalid"),new SSLPeerUnverifiedException("Hostname mismatch"),new IOException("HTTP 403"),new IOException("Response exceeds 4 MB"),new IOException("Blocked local address")};

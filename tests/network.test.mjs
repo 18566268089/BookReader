@@ -40,7 +40,9 @@ function mockFetcher({dnsAnswers,responses}){
   function get(url,options,onResponse){
     const req=new EventEmitter();let destroyed=false;
     req.destroy=error=>{if(destroyed)return;destroyed=true;if(error)req.emit('error',error);req.emit('close');};
-    calls.push({url:url.href,options});
+    const call={url:url.href,options};
+    req.end=body=>{call.body=body;};
+    calls.push(call);
     queueMicrotask(()=>options.lookup(url.hostname,{all:true},(error,selected)=>{
       if(error){req.destroy(error);return;}
       calls.at(-1).selected=selected;
@@ -52,10 +54,28 @@ function mockFetcher({dnsAnswers,responses}){
   }
   const fetchPage=createPageFetcher({
     lookup(host,options,callback){callback(null,(dnsAnswers[host]||['8.8.8.8']).map(record));},
-    httpGet:get,httpsGet:get
+    httpGet:get,httpsGet:get,httpRequest:get,httpsRequest:get
   });
   return {fetchPage,calls};
 }
+
+test('POST searches keep the encoded body only on same-origin 307/308 and follow 302/303 as GET',async()=>{
+  const start='https://books.example/search',search={referer:'https://books.example/',body:'key=%E4%B9%A6&type=title'};
+  for(const status of [302,303,307,308]){
+    const {fetchPage,calls}=mockFetcher({dnsAnswers:{},responses:{[start]:{status,location:'/results'}}});
+    const page=await fetchPage(start,search);
+    assert.equal(page.url,'https://books.example/results');
+    assert.equal(calls[0].options.method,'POST');
+    assert.equal(calls[0].options.headers['Content-Type'],'application/x-www-form-urlencoded');
+    assert.equal(calls[0].body,search.body);
+    assert.equal(calls[1].options.method,status>=307?'POST':'GET');
+    assert.equal(calls[1].body,status>=307?search.body:undefined);
+  }
+  const {fetchPage,calls}=mockFetcher({dnsAnswers:{},responses:{[start]:{status:307,location:'https://other.example/'}}});
+  await assert.rejects(fetchPage(start,search),/同源/);
+  await assert.rejects(fetchPage(start,{...search,body:'x='.padEnd(4097,'a')}),/格式/);
+  assert.equal(calls.length,1);
+});
 
 test('HTTPS fetch succeeds with synthetic DNS while preserving original host and TLS defaults',async()=>{
   const {fetchPage,calls}=mockFetcher({dnsAnswers:{'www.bqquge.org':['198.18.7.42']},responses:{}});

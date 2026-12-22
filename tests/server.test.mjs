@@ -38,6 +38,12 @@ test('fetch endpoint requires same origin and explicit application header',async
   assert.equal((await request(handler,'/api/fetch',{...options,headers:{...headers,origin:'https://evil.invalid'}})).status,403);
   const r=await request(handler,'/api/fetch',options);assert.equal(r.status,200);assert.equal(JSON.parse(r.body).html,'<p>正文</p>');
 });
+test('fetch endpoint forwards search form data to the desktop fetcher',async()=>{
+  const url='https://books.example/search',search={referer:'https://books.example/',body:'key=%E4%B9%A6'};
+  const handler=create(async (target,form)=>({target,form}));
+  const result=await request(handler,'/api/fetch',{method:'POST',headers:{origin:'http://127.0.0.1:4173','x-bookreader':'1'},body:JSON.stringify({url,search})});
+  assert.deepEqual(JSON.parse(result.body),{target:url,form:search});
+});
 test('fetch endpoint reports upstream errors, malformed JSON and oversized requests',async()=>{
   const handler=create(async()=>{throw new Error('测试网络错误');});const headers={origin:'http://127.0.0.1:4173','x-bookreader':'1'};
   const options={method:'POST',headers,body:'{"url":"https://example.com/"}'};

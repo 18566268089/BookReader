@@ -67,6 +67,17 @@ test('automatic GET search preserves hidden form parameters and rejects foreign 
   assert.equal(sourceSearchUrl(config,'书名',{...form,method:'post'}),null);
   assert.equal(sourceSearchUrl(config,'书名',{...form,action:'https://ad.example/'}),null);
 });
+test('POST discovery handles separate search pages, GBK keywords and hidden values',async()=>{
+  const requests=[];
+  const state=await searchBookSources([source('one')],'书 &星',{
+    fetchPage:async (url,search)=>{requests.push({url,search});return {url,html:String(requests.length)};},
+    parsePage:html=>html==='1'?{searchPageUrl:'/entry'}:html==='2'?{form:{method:'post',action:'/find',charset:'gb2312',queryName:'q',fields:[['type','novel']]}}:{results:[{title:'书 &星'}]}
+  });
+  assert.equal(requests[2].url,'https://one.example/find');
+  assert.equal(requests[2].search.referer,'https://one.example/entry');
+  assert.equal(requests[2].search.body.toUpperCase(),'TYPE=NOVEL&Q=%CA%E9+%26%D0%C7');
+  assert.equal(state.results.length,1);
+});
 test('book links match title or author, deduplicate URLs and exclude navigation and chapters',()=>{
   const records=[{title:'《山海》',href:'/book/1',author:'李明'},
     {title:'山海',href:'/book/1'},{title:'山海',href:'https://ad.example/book'},

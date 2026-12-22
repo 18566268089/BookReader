@@ -225,6 +225,14 @@ public class MainActivity extends Activity {
         }catch(Exception ex){fail(id,ex);}});}
         @JavascriptInterface public void stopSpeech(String id){runOnUiThread(()->{cancelSpeech();reply(id,new JSONObject());});}
         @JavascriptInterface public void fetchPage(String id,String url){worker.execute(()->{try{reply(id,fetchWithRetry(url));}catch(Exception ex){fail(id,ex);}});}
+        @JavascriptInterface public void postSearch(String id,String url,String referer,String body){
+            worker.execute(()->{
+                try{
+                    // Do not retry a form submission after an ambiguous network failure.
+                    reply(id,fetch(url,0,android.os.SystemClock.elapsedRealtime()+30000,new SearchForm(referer,body)));
+                }catch(Exception ex){fail(id,ex);}
+            });
+        }
         @JavascriptInterface public void beginSave(String id,String name,String mime){worker.execute(()->{try{
             if(saves.size()>=3)throw new IOException("请先完成当前文件保存");
             String saveId=UUID.randomUUID().toString();SaveTask task=new SaveTask(File.createTempFile("export-",".tmp",getCacheDir()),name.replaceAll("[\\\\/:*?\"<>|]","_"),mime);
@@ -271,7 +279,7 @@ public class MainActivity extends Activity {
         IOException last=null;int attempts=0;
         for(int attempt=0;attempt<3;attempt++){
             attempts++;
-            try{return fetch(raw,0,deadline);}
+            try{return fetch(raw,0,deadline,null);}
             catch(IOException error){
                 if(!NetworkRetryPolicy.isRetryable(error))throw new IOException(error.getMessage()+"\n\u8bf7\u6c42\u5730\u5740\uff1a"+raw,error);
                 last=error;
@@ -282,7 +290,7 @@ public class MainActivity extends Activity {
         }
         throw new IOException("\u7f51\u7edc\u8fde\u63a5\u4e2d\u65ad\uff08"+(last==null?"timeout":last.getMessage())+"\uff09\uff0c\u5df2\u5c1d\u8bd5 "+attempts+" \u6b21\u3002\n\u8bf7\u6c42\u5730\u5740\uff1a"+raw+"\n\u8bf7\u5728\u540c\u4e00\u624b\u673a\u6d4f\u89c8\u5668\u6253\u5f00\u6b64\u5730\u5740\u68c0\u67e5\uff0c\u6216\u5207\u6362 Wi-Fi / \u79fb\u52a8\u6570\u636e\u540e\u91cd\u8bd5\u3002",last);
     }
-    private JSONObject fetch(String raw,int redirects,long deadline) throws Exception {
+    private JSONObject fetch(String raw,int redirects,long deadline,SearchForm form) throws Exception {
 
         if(redirects>5)throw new IOException("网站重定向过多");URL url=new URL(raw);
         if(!url.getProtocol().equals("https")&&!url.getProtocol().equals("http"))throw new IOException("只支持 HTTP / HTTPS");
@@ -311,9 +319,14 @@ public class MainActivity extends Activity {
             c.setRequestProperty(header.getKey(),String.join("; ",header.getValue()));
         }
         try{
+            if(form!=null)form.submit(c);
             int status=c.getResponseCode();
             requestCookies.put(url.toURI(),c.getHeaderFields());
-            if(status>=300&&status<400){String location=c.getHeaderField("Location");if(location==null)throw new IOException("重定向地址缺失");return fetch(new URL(url,location).toString(),redirects+1,deadline);}
+            if(status>=300&&status<400){
+                String location=c.getHeaderField("Location");
+                if(location==null)throw new IOException("重定向地址缺失");
+                return fetch(new URL(url,location).toString(),redirects+1,deadline,status==307||status==308?form:null);
+            }
             if(status!=200)throw new IOException(NetworkRetryPolicy.httpMessage(status));
             String type=c.getContentType();if(type!=null&&!type.toLowerCase(Locale.ROOT).contains("text/")&&!type.toLowerCase(Locale.ROOT).contains("application/xhtml"))throw new IOException("链接没有返回网页文本");
             String encoding=c.getContentEncoding();if(encoding==null)encoding="identity";
