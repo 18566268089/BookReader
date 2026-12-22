@@ -377,6 +377,8 @@ body:has(dialog[open]),body.is-reading{overflow:hidden}
   .import-layout>*+*{margin-top:18px}
   .picker .wrap button{padding-inline:12px}
   .store-layout:not(.managing):has(.recent) .sources{display:block;margin-top:28px}
+  .sources>[data-action="store-manage"]{display:none}
+  .sources .store-source:last-of-type{border-bottom:0;padding-bottom:0}
   .store-book .primary,.store-book .secondary{min-height:38px;padding:7px 12px;font-size:13px}
   .store-book h3{font-size:19px}
   .store-book>.row{gap:8px}
