@@ -10,9 +10,11 @@ const profile=await fs.mkdtemp(path.join(os.tmpdir(),'bookreader-ui-'));
 const target=new URL('../tests/browser.html',import.meta.url).href;
 async function run(name,query,width){
   const child=spawn(chrome,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--allow-file-access-from-files',
-    '--user-data-dir='+profile,'--remote-debugging-pipe','about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
+    '--user-data-dir='+profile,'--remote-debugging-pipe','about:blank'],{windowsHide:true,stdio:['ignore','ignore','pipe','pipe','pipe']});
   const exit=once(child,'exit');let id=0,buffer='';
   const pending=new Map();
+  let diagnostics='';
+  child.stderr.setEncoding('utf8').on('data',chunk=>{diagnostics=(diagnostics+chunk).slice(-1800);});
   child.stdio[4].setEncoding('utf8').on('data',chunk=>{
     buffer+=chunk;let i;
     while((i=buffer.indexOf('\0'))>=0){
@@ -22,7 +24,12 @@ async function run(name,query,width){
   });
   function command(method,params={},sessionId){
     return new Promise((resolve,reject)=>{
-      const n=++id,timer=setTimeout(()=>reject(Error('Chrome timeout '+method)),12000);
+      // Hosted runners can take longer to cold-start Chrome than to execute a page command.
+      const timeout=method==='Target.createTarget'?60000:12000;
+      const n=++id,timer=setTimeout(()=>{
+        pending.delete(n);
+        reject(Error('Chrome timeout '+method+' after '+timeout+' ms'));
+      },timeout);
       pending.set(n,msg=>{clearTimeout(timer);msg.error?reject(Error(msg.error.message)):resolve(msg.result);});
       child.stdio[3].write(JSON.stringify({method,params,id:n,sessionId})+'\0');
     });
@@ -43,8 +50,12 @@ async function run(name,query,width){
     await fs.writeFile(path.join(profile,name+'.png'),Buffer.from(shot.data,'base64'));
     if(!report.includes('ALL PASSED'))throw Error(report||'Missing test report');
     console.log(name+': '+report);
+  }catch(error){
+    if(diagnostics)console.error('Chrome diagnostics:',diagnostics);
+    throw error;
   }finally{
-    await command('Browser.close').catch(()=>child.kill());await exit;
+    if(child.exitCode===null&&child.signalCode===null)await command('Browser.close').catch(()=>child.kill());
+    await exit;
   }
 }
 console.log('Test screenshots: '+profile);
