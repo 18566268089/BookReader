@@ -366,7 +366,7 @@ body:has(dialog[open]),body.is-reading{overflow:hidden}
   .entry-detail{padding:0;min-height:0}
   .entry-detail>.primary{width:100%}
   .entry-detail .cover,.picker .cover{width:65px}
-  .view-online:has(.import-layout:not([data-view=""])) .page-heading,.import-layout:not([data-view="link"]) .link-form,.import-layout:not([data-view="chapters"]) .picker,.import-layout:not([data-view=""]) .choices,.store-layout:not(.managing) .sources,.managing .sources>.link-btn{display:none}
+  .view-online:has(.import-layout:not([data-view=""])) .page-heading,.import-layout:not([data-view="link"]) .link-form,.import-layout:not([data-view="chapters"]) .picker,.import-layout:not([data-view=""]) .choices{display:none}
   .import-layout[data-view=""] .choices{display:block}
   .import-choices .option{min-height:82px;font-size:17px;font-weight:600;display:grid;grid-template-columns:auto 1fr auto;gap:3px 13px;align-content:center}
   .import-choices .option i{grid-row:1/3}
@@ -376,8 +376,7 @@ body:has(dialog[open]),body.is-reading{overflow:hidden}
   .import-choices .option .ico{width:23px;height:23px}
   .import-layout>*+*{margin-top:18px}
   .picker .wrap button{padding-inline:12px}
-  .store-layout:not(.managing):has(.recent) .sources{display:block;margin-top:28px}
-  .sources>[data-action="store-manage"]{display:none}
+  .store-layout:not(.managing) .sources,#store-results [data-action="store-manage"]{display:none}
   .sources .store-source:last-of-type{border-bottom:0;padding-bottom:0}
   .store-book .primary,.store-book .secondary{min-height:38px;padding:7px 12px;font-size:13px}
   .store-book h3{font-size:19px}

@@ -35,7 +35,7 @@ try{
     assert(document.documentElement.scrollWidth<=window.innerWidth,'settings overflow');
     click('[data-page="library"]');await ready('.book-card');
   });
-  await test('recent searches show one usable source manager and keep source switches',async()=>{
+  await test('mobile keeps sources in management only, desktop retains the side panel',async()=>{
     click('.nav-item[data-page="store"]');await ready('.store-layout');
     click('#store-results [data-action="store-add"]');await ready('#store-source-url');
     document.querySelector('#store-source-url').value='https://example.com/';
@@ -43,8 +43,14 @@ try{
     const visible=[...document.querySelectorAll('[data-action="store-manage"]')].filter(el=>el.offsetWidth);
     assert(visible.length===1,'Expected exactly one visible source manager');
     assert(visible[0].closest(innerWidth<=900?'.page-heading':'.sources'),'Wrong source manager placement');
-    assert(document.querySelector('.sources [data-action="store-toggle"]').offsetWidth>0);
+    const panelVisible=()=>document.querySelector('.sources').getClientRects().length>0;
+    assert(panelVisible()===(innerWidth>900),'Unexpected source panel on the search page');
     visible[0].click();await ready('.managing [data-action="store-delete"]');
+    assert(panelVisible()&&document.querySelector('.sources [data-action="store-toggle"]').offsetWidth>0);
+    click('.page-heading [data-action="store-manage"]');await ready('.store-layout:not(.managing)');
+    assert(panelVisible()===(innerWidth>900),'Unexpected source panel after returning from management');
+    click(innerWidth<=900?'.page-heading [data-action="store-manage"]':'.sources [data-action="store-manage"]');
+    await ready('.managing [data-action="store-delete"]');
     click('[data-action="store-delete"]');await until(()=>!document.querySelector('.store-source'));
     click('.page-heading [data-action="store-manage"]');await ready('.store-layout:not(.managing)');
     click('.nav-item[data-page="library"]');await ready('.book-card');
