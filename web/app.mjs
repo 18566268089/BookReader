@@ -37,14 +37,15 @@ async function recordDelete(key){
 }
 const bookstore=createBookstore({recordDelete,storage,fetchPage,getCatalog,shell,heading,showDialog,closeDialog,toast,
   isVisible:()=>page==='store'&&!active,
+  getBooks:()=>books,
   onImport:async(info,source,read)=>{
     const existing=books.find(b=>b.sourceUrl===info.sourceUrl);
     const rules=source.legado?.ruleContent;
     const online=onlineBookFromCatalog(info,existing,rules?{content:{legado:rules}}:source.selectors);
     online.bookSourceId=source.id;
+    await persist(online);
     if(existing)Object.assign(existing,online);else books.push(online);
-    const book=existing||online;await persist(book);
-    if(read)await openBook(book.id);else toast('\u5df2\u52a0\u5165\u4e66\u5e93\uff0c\u6253\u5f00\u540e\u6309\u7ae0\u5728\u7ebf\u52a0\u8f7d');
+    if(read)await openBook(online.id);else toast('\u5df2\u52a0\u5165\u4e66\u5e93\uff0c\u6253\u5f00\u540e\u6309\u7ae0\u5728\u7ebf\u52a0\u8f7d');
   }
 });
 const background=createBackgroundSync({host:()=>window.BookReaderNative,hidden:()=>document.hidden,storage});

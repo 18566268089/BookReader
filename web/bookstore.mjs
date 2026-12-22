@@ -5,7 +5,10 @@ import {sourceDialogs} from './source-dialogs.mjs';
 import {legadoCatalog,sourceLimit} from './legado.mjs';
 import {icon,cover,searchBox,ib,btn} from './ui.mjs';
 
-export function createBookstore({storage,fetchPage,getCatalog,shell,heading,showDialog,closeDialog,toast,isVisible,onImport,recordDelete,parseSearchPage}){
+// Require a second title for the very same book. A real title may start with 万字.
+const hasWordCountPrefix=(title,clean)=>!!clean&&/^万字/.test(title)&&title.slice(2).trim()===clean;
+
+export function createBookstore({storage,getBooks=()=>[],fetchPage,getCatalog,shell,heading,showDialog,closeDialog,toast,isVisible,onImport,recordDelete,parseSearchPage}){
   let sources=[],keyword='',results=[],statuses=[],busy=false,generation=0;
   let searchPages=new SearchPageCache();
   const importing=new Set(),importErrors=new Map();
@@ -42,10 +45,15 @@ export function createBookstore({storage,fetchPage,getCatalog,shell,heading,show
       ${sources.length?button('manage','管理书源','','primary'):button('add','添加书源','','primary')}<div class="mobile">${importButton}</div></div>`;
     if(!keyword)return `<div class="recent"><div class="row between"><h3>最近搜索</h3>${recent.length?ib('store-clear','清空最近搜索','trash'):''}</div>
       <div class="row wrap">${recent.map((s,i)=>button('recent',e(s),`data-index="${i}"`)).join('')||'<small>输入书名或作者，开始搜索。</small>'}</div></div>`;
+    const shelf=new Set(getBooks().map(book=>book.sourceUrl));
     return `<section><div class="row between store-results-head"><h3>${busy?'正在搜索…':`搜索结果 · ${results.length} 本`}</h3>
       ${button('status',`书源搜索状态 · ${statuses.length||sources.filter(s=>s.enabled).length}${icon('down')}`,'aria-haspopup="dialog"','store-status')}</div>
-      ${results.map(book=>{const key=book.sourceId+':'+book.url,attrs=`data-source="${book.sourceId}" data-url="${e(book.url)}" ${importing.has(key)?'disabled':''}`;
-        return `<article class="store-book">${cover(book)}<div class="grow"><h3>${e(book.title)}</h3><p class="help">${e(book.author||'作者待目录解析')} · ${e(book.sourceName)}</p>${importErrors.has(key)?`<p class="error-text small">${e(importErrors.get(key))}</p>`:''}</div><div class="row wrap">${button('import',importing.has(key)?'正在解析…':'加入书架',attrs)}${button('read','在线阅读',attrs,'primary')}</div></article>`;}).join('')}
+      ${results.map(book=>{
+        const key=book.sourceId+':'+book.url,added=shelf.has(book.url),pending=importing.has(book.url);
+        const attrs=`data-source="${book.sourceId}" data-url="${e(book.url)}"`;
+        const add=added?button('import',icon('check')+'已在书架',attrs+' disabled'):
+          button('import',pending?'正在解析…':'加入书架',attrs+(pending?' disabled':''));
+        return `<article class="store-book">${cover(book)}<div class="grow"><h3>${e(book.title)}</h3><p class="help">${e(book.author||'作者待目录解析')} · ${e(book.sourceName)}</p>${importErrors.has(key)?`<p class="error-text small">${e(importErrors.get(key))}</p>`:''}</div><div class="row wrap">${add}${button('read','在线阅读',attrs+(pending?' disabled':''),'primary')}</div></article>`;}).join('')}
       ${!busy&&!results.length?'<p class="help">暂无匹配结果。可换个关键词，或编辑书源的搜索入口及结果选择器。</p>':''}</section>`;
   }
   function statusMarkup(){
@@ -68,6 +76,16 @@ export function createBookstore({storage,fetchPage,getCatalog,shell,heading,show
     await storage.set('bookSources',next);
     generation++;busy=false;sources=next;keyword='';results=[];statuses=[];refresh();
   }
+  async function repairTitles(hits){
+    const titles=new Map(hits.map(hit=>[hit.url,hit.title]));
+    const fixes=getBooks().filter(book=>book.online&&hasWordCountPrefix(book.title,titles.get(book.sourceUrl)));
+    await Promise.all(fixes.map(async book=>{
+      const original=book.title;
+      book.title=titles.get(book.sourceUrl);
+      try{await storage.save(book);}
+      catch(error){book.title=original;toast('书名修正未保存：'+error.message);}
+    }));
+  }
   async function search(){
     const query=document.querySelector('#store-query')?.value.trim()||'';
     if(!query){toast('请输入书名或作者');return;}
@@ -84,20 +102,23 @@ export function createBookstore({storage,fetchPage,getCatalog,shell,heading,show
         return response;
       },parsePage:parseSearchPage,shouldStop:()=>token!==generation,
         onUpdate:state=>{if(token===generation){results=state.results;statuses=state.statuses;updateResults();}}});
-      if(token===generation){results=state.results;statuses=state.statuses;}
+      if(token===generation){results=state.results;statuses=state.statuses;await repairTitles(results);}
     }finally{if(token===generation){busy=false;refresh();}}
   }
   async function importBook(el,read){
     const source=sources.find(s=>s.id===el.dataset.source),book=results.find(b=>b.sourceId===el.dataset.source&&b.url===el.dataset.url);
-    if(!source||!book)return;const key=source.id+':'+book.url;if(importing.has(key))return;
-    importing.add(key);importErrors.delete(key);updateResults();
+    if(!source||!book||importing.has(book.url))return;
+    if(!read&&getBooks().some(b=>b.sourceUrl===book.url))return;
+    const key=source.id+':'+book.url;
+    importing.add(book.url);importErrors.delete(key);updateResults();
     try{
       const pages=searchPages;
       const fetchCached=url=>pages.fetch(url,fetchPage);
       const catalog=source.legado?await legadoCatalog(fetchCached,book,source):await getCatalog(fetchCached,book.url,source.selectors.catalog);
+      if(hasWordCountPrefix(catalog.title,book.title))catalog.title=book.title;
       await onImport(catalog,source,read&&isVisible());
     }catch(error){importErrors.set(key,error.message);}
-    finally{importing.delete(key);updateResults();}
+    finally{importing.delete(book.url);updateResults();}
   }
   return {
     resetSearch(){

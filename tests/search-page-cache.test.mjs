@@ -31,6 +31,35 @@ test('catalog pagination fetches missing pages while reusing the successful firs
   assert.equal((await cache.fetch('https://books.example/book/?page=2',fetch)).html,'second');
   assert.deepEqual(calls,['https://books.example/book/?page=2']);
 });
+test('search only repairs a confirmed badge for the matching online URL and blocks repeat adds',async()=>{
+  const previous=globalThis.document,url='https://www.sudugu.cc/191/';
+  const books=[
+    {online:true,sourceUrl:url,title:'万字 凡人修仙传',position:{chapter:8},notes:[{text:'保留'}]},
+    {online:true,sourceUrl:url+'different',title:'万字凡人修仙传'},
+    {online:true,sourceUrl:url+'real',title:'万字长书'},
+    {title:'万字凡人修仙传'}
+  ];
+  const source={id:'sudu',name:'速读谷',url:'https://www.sudugu.cc/'};
+  const saved=[];let catalogs=0;
+  const store=createBookstore({
+    storage:{get:async()=>[source],save:async b=>saved.push(structuredClone(b))},getBooks:()=>books,
+    isVisible:()=>false,fetchPage:async()=>({url,html:'page'}),
+    parseSearchPage:()=>({results:[{sourceId:'sudu',title:'凡人修仙传',url},{sourceId:'sudu',title:'万字长书',url:url+'real'}]}),
+    getCatalog:async()=>{catalogs++;return {};},onImport:async()=>{}
+  });
+  globalThis.document={querySelector:s=>s==='#store-query'?{value:'凡人修仙传'}:null};
+  try{
+    await store.load();await store.actions['store-search']();await store.actions['store-search']();
+    assert.deepEqual(saved,[{online:true,sourceUrl:url,title:'凡人修仙传',position:{chapter:8},notes:[{text:'保留'}]}]);
+    assert.deepEqual(books.map(b=>b.title),['凡人修仙传','万字凡人修仙传','万字长书','万字凡人修仙传']);
+    await store.actions['store-import']({dataset:{source:'sudu',url}});
+    assert.equal(catalogs,0);
+    books.shift();
+    await store.actions['store-import']({dataset:{source:'sudu',url}});
+    assert.equal(catalogs,1);
+  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
+
 test('bookstore imports a direct search hit without requesting that page again',async()=>{
   const previous=globalThis.document;let requests=0,imported;
   globalThis.document={querySelector:selector=>selector==='#store-query'?{value:'凡人修仙传'}:null};

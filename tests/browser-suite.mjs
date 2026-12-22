@@ -105,7 +105,7 @@ try{
       ruleContent:{content:'id.content@html'}};
     const pages={'/rules.json':JSON.stringify(source),
       '/search':'<div class="item"><a href="/book">长河</a><span class="by">作者：远山</span></div>',
-      '/book':'<h1>长河</h1><a id="toc" href="/list">目录</a>',
+      '/book':'<h1><em>万字</em>长河</h1><a id="toc" href="/list">目录</a>',
       '/list':'<div id="chapters"><a href="/one">第一章</a><a href="/two">第二章</a></div>',
       '/one':'<div id="content">河岸的风<br>故事开始<script>window.badSource=true</script></div>',
       '/two':'<div id="content">远处的灯</div>'};
@@ -139,16 +139,28 @@ try{
       click('.page-heading [data-action="store-manage"]');await ready('.store-layout:not(.managing)');
       document.querySelector('#store-query').value='长河';click('[data-action="store-search"]');await ready('.store-book');
       assert(document.querySelector('.store-book').textContent.includes('远山'));
+      const addButton=()=>document.querySelector('.store-book [data-action="store-import"]');
+      const onShelf=()=>addButton()?.disabled&&addButton().textContent.includes('已在书架');
+      assert(addButton().textContent==='加入书架'&&!addButton().disabled);
+      addButton().click();await until(onShelf);
+      const saved=(await storage.all()).find(b=>b.sourceUrl===site+'book');
+      assert(saved.title==='长河','word-count badge leaked into saved title');
+      const previousButton=addButton();
+      click('[data-action="store-search"]');await until(()=>addButton()!==previousButton&&onShelf());
+      assert(!document.querySelector('.store-book [data-action="store-read"]').disabled);
       click('[data-action="store-read"]');await until(()=>document.querySelector('.reader-text')?.textContent.includes('故事开始'));
       assert(!window.badSource&&!document.querySelector('.reader-text').textContent.includes('badSource'));
       click('.reader-foot [data-action="next-chapter"]');await until(()=>document.querySelector('.reader-text')?.textContent.includes('远处的灯'));
       click('[data-action="exit-reader"]');await ready('.book-card');
       const book=(await storage.all()).find(b=>b.sourceUrl===site+'book');
+      assert(book.id===saved.id&&book.title==='长河');
+      assert((await storage.all()).filter(b=>b.sourceUrl===site+'book').length===1);
       assert(book.chapters.every(c=>c.text)&&book.onlineSelectors.content.legado.content==='id.content@html');
       click('[data-action="book-menu"][data-id="'+book.id+'"]');await ready('#dialog[open] [data-action="delete-book"]');
       click('[data-action="delete-book"]');await ready('[data-action="confirm-delete"]');click('[data-action="confirm-delete"]');
       await until(()=>!document.querySelector('.book-card [data-id="'+book.id+'"]'));
       click('.nav-item[data-page="store"]');await ready('.store-layout');
+      assert(!addButton().disabled&&addButton().textContent==='加入书架','removed book must be addable again');
       click(innerWidth<=900?'.page-heading [data-action="store-manage"]':'.sources [data-action="store-manage"]');
       await ready('.managing [data-action="store-delete"]');click('[data-action="store-delete"]');
       await until(()=>!document.querySelector('.store-source'));
@@ -203,6 +215,11 @@ try{
     const html='<h1><em>万字</em><a href="/191/#dir">凡人修仙传</a></h1><p>作者：忘语</p><div id="dir"><a href="/191/1.html">第1章 山边小村</a><a href="/191/2.html">第2章 青牛镇</a></div>';
     const parsed=parseSourcePage(html,'https://www.sudugu.cc/191/',source,'凡人修仙传');
     assert(parsed.results.length===1);assert(parsed.results[0].url==='https://www.sudugu.cc/191/');assert(parsed.results[0].title==='凡人修仙传');
+    const hit=parsed.results[0];
+    assert(parseCatalog(html,hit.url).title===hit.title,'catalog must exclude the 万字 badge');
+    assert(parseCatalog('<h1>万字长书</h1>',hit.url).title==='万字长书');
+    assert(parseCatalog('<h1><em>万字</em><a>万字长书</a></h1>',hit.url).title==='万字长书');
+    assert(parseCatalog('<meta name="og:novel:book_name" content="原书名"><h1>目录</h1>',hit.url).title==='原书名');
   });
   if(location.search.includes('reopen')){
     await test('books, notes and settings survive process restart',async()=>{const books=await storage.all();assert(books.length===3,'Expected 3 persisted books, got '+books.length);assert(books.some(b=>b.notes.some(n=>n.text==='界面测试笔记')));assert((await storage.get('settings')).fontSize===26);assert((await storage.get('draft')).completed.length===2);});

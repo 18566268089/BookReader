@@ -10,7 +10,12 @@ function textOf(el) {
 }
 export function parseCatalog(html, url, selector='') {
   const doc=parse(html),base=safeHttpUrl(url),origin=new URL(base).origin;
-  const title=doc.querySelector('meta[property="og:novel:book_name"]')?.content || doc.querySelector('h1')?.textContent?.trim() || doc.title.split(/[_|\-]/)[0].trim();
+  const heading=doc.querySelector('h1')?.cloneNode(true);
+  // Some directories put a word-count badge beside the title inside h1.
+  for(const badge of heading?.querySelectorAll('em,span,small,i')||[]){
+    if(/^(?:\d+(?:\.\d+)?\s*)?万字$/.test(badge.textContent.trim())&&heading.textContent.trim()!==badge.textContent.trim())badge.remove();
+  }
+  const title=doc.querySelector('meta[property="og:novel:book_name"],meta[name="og:novel:book_name"]')?.content.trim() || heading?.textContent.trim() || doc.title.split(/[_|\-]/)[0].trim();
   const author=(doc.querySelector('meta[property="og:novel:author"]')?.content || doc.body?.textContent.match(/作\s*者\s*[:：]\s*([^\n\r]{1,35})/)?.[1] || '未知作者').trim();
   const scope=selector?doc.querySelector(selector):(doc.querySelector('#list, .listmain, .book_list, .chapterlist, #chapterlist, .list-chapter, .volume')||doc.body);
   if(!scope)throw new Error('没有匹配到目录容器，请检查目录选择器');

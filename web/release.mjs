@@ -1,4 +1,4 @@
-export const version='0.3.6',releaseRepo='18566268089/BookReader';
+export const version='0.3.7',releaseRepo='18566268089/BookReader';
 export function releaseInfo(release,current=version,desktop=false){
   if(release.draft||release.prerelease||!/^v\d+\.\d+\.\d+$/.test(release.tag_name))return null;
   const next=release.tag_name.slice(1);
