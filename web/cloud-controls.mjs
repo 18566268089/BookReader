@@ -57,7 +57,7 @@ export function cloudControls({background,idle,library,apply,validate,toast,conf
   }
   function updates(){
     return `<section id="reader-updates"><div class="about">${icon('download')}<h3>当前版本 v${version}</h3></div>
-      <p>从 GitHub Releases 获取稳定版。${window.BookReaderNative?'安装前需系统确认。':'Windows 便携版安装后，重启阅读器服务生效。'}</p>
+      <p>从 GitHub Releases 获取稳定版。${window.BookReaderNative?'安装前需系统确认。':globalThis.location?.origin==='https://bookreader.invalid'?'校验签名后会询问是否退出并更新。':'Windows 浏览器版安装后，重启阅读器服务生效。'}</p>
       <label class="row"><input type="checkbox" data-action="cloud-auto-update" ${state.updates!==false?'checked':''}>启动时自动检查更新</label>
       <div class="row wrap">${button('check','检查更新')}${available?button('install',window.BookReaderNative||available.portable?'下载并安装 v'+available.version:'下载 Windows 便携版',true):''}</div>
       <p role="status" id="update-status">${e(updateText)}</p></section>`;
@@ -183,7 +183,7 @@ export function cloudControls({background,idle,library,apply,validate,toast,conf
     started=true;
     if(get('cloud')){get('cloud').outerHTML=html();get('reader-updates').outerHTML=updates();}
     refresh();
-    const wake=()=>setTimeout(()=>{if(!document.hidden){auto().catch(console.error);if(window.BookReaderNative||location.protocol==='http:')check();}},5000);
+    const wake=()=>setTimeout(()=>{if(!document.hidden){auto().catch(console.error);if(window.BookReaderNative||location.protocol==='http:'||location.origin==='https://bookreader.invalid')check();}},5000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});
     wake();setInterval(()=>auto().catch(console.error),15000);
   }
@@ -220,10 +220,11 @@ export function cloudControls({background,idle,library,apply,validate,toast,conf
       async 'cloud-install'(el){
         if(!available)return;
         if(!window.BookReaderNative&&!available.portable){const a=document.createElement('a');a.href=available.url;a.rel='noreferrer';a.click();return;}
+        if(available.windowsKind&&(busy||!idle())){toast('请先完成正在进行的同步或下载');return;}
         el.disabled=true;
         try{
           get('update-status').textContent='正在下载并校验安装包…';
-          await bridge('install',available);updateText=window.BookReaderNative?'下载已完成，请按系统提示授权并安装':'新版已安装，请关闭阅读器服务并重新启动便携版';
+          await bridge('install',available);updateText=window.BookReaderNative?'下载已完成，请按系统提示授权并安装':available.windowsKind?'校验完成，正在启动更新…':'新版已安装，请关闭阅读器服务并重新启动便携版';
         }catch(err){updateText=err.message;}
         finally{el.disabled=false;if(get('update-status'))get('update-status').textContent=updateText;}
       }

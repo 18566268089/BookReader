@@ -1,4 +1,4 @@
-name: Android release
+name: BookReader release
 on:
   push:
     branches: [main]
@@ -10,7 +10,47 @@ concurrency:
   group: bookreader-release
   cancel-in-progress: false
 jobs:
+  windows:
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Prepare matching Windows version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: npm run release:prepare
+      - run: npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+      - run: npm run windows:build
+      - name: Install and verify both Windows editions with an isolated library
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/windows/BookReader-Setup-*.exe
+          $folder = Join-Path $env:RUNNER_TEMP 'ShiyeTest'
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$folder" -WindowStyle Hidden -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw 'Installation failed' }
+          $env:BOOKREADER_INSTALLED_EXE = Join-Path $folder 'BookReader.exe'
+          npm run windows:test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-executables
+          path: |
+            dist/windows/BookReader-Setup-*.exe
+            dist/windows/BookReader-Portable-*.exe
+            dist/windows/windows-build.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
   release:
+    needs: windows
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     environment: release
@@ -57,6 +97,10 @@ jobs:
           ln -s "$JAVA_HOME" .tools/jdk-21
       - name: Browser regression tests
         run: npm run test:ui
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-executables
+          path: dist/windows
       - name: Sign and publish
         env:
           KEYSTORE_BASE64: ${{ secrets.BOOKREADER_KEYSTORE_BASE64 }}

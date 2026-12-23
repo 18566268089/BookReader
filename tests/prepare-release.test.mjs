@@ -5,7 +5,7 @@ import {mkdtempSync,writeFileSync,readFileSync,mkdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {prepareRelease} from '../scripts/prepare-release.mjs';
-import {publish,tag,apkName,desktopName} from '../scripts/publish.mjs';
+import {publish,tag,assetNames} from '../scripts/publish.mjs';
 
 function repository(t){
   const root=mkdtempSync(path.join(tmpdir(),'bookreader-releases-'));
@@ -49,7 +49,7 @@ test('main push with unchanged versions increments them, explicit higher version
 });
 test('retrying the same published commit reuses the release without any writes',async()=>{
   const commit='1'.repeat(40);
-  const assets=[apkName,apkName+'.sha256',desktopName,desktopName+'.sig'].map(name=>({name,size:10,digest:'sha256:'+'0'.repeat(64)}));
+  const assets=assetNames.map(name=>({name,size:10,digest:'sha256:'+'0'.repeat(64)}));
   const fetcher=async(url,opts)=>{
     assert.equal(opts.method||'GET','GET');
     if(url.endsWith('/releases/tags/'+tag))return Response.json({tag_name:tag,html_url:'existing',assets});

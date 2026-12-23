@@ -162,6 +162,9 @@ function renderLibrary(){
       ${searchBox('library-query',query,'搜索书名或作者')}
       ${navButton('online','导入书籍','primary desktop')}
       ${btn('cancel-find','取消',null,'cancel link-btn')}</div>
+    ${globalThis.location?.origin==='https://bookreader.invalid'&&books.every(b=>b.demo)&&!bookstore.sources.length?
+      `<section class="panel"><div class="row wrap between"><strong>从浏览器版迁移书库</strong>${btn('restore','选择备份文件','folder','secondary')}</div>
+      <p class="help">在旧版「设置 → 本地备份与恢复」导出完整备份，再选择 JSON 文件。也可在设置中使用云备份恢复。</p></section>`:''}
     ${hero}
     ${recent?`<div class="row toolbar">
         ${[['all','全部'],['reading','在读'],['favorites','收藏']].map(([id,t])=>btn('filter',t,null,'tab'+(filter===id?' active':''),`data-filter="${id}"`)).join('')}
@@ -792,7 +795,23 @@ app.addEventListener('click',event=>{
   if(action==='fullscreen')actions.fullscreen().catch(report);else if(action==='previous')turnScreen(-1);else if(action==='next')turnScreen(1);
 });
 document.querySelector('#file-input').addEventListener('change',async event=>{await importFiles([...event.target.files]);event.target.value='';});
-document.querySelector('#backup-input').addEventListener('change',async event=>{try{const file=event.target.files[0];if(!file)return;if(file.size>128*1024*1024)throw new Error('备份超过 128 MB');const payload=validateBackup(JSON.parse(await file.text()));if(books.some(b=>payload.books.some(item=>item.id===b.id))&&!await confirmChange('从本地备份恢复？','备份包含已存在的书籍，将覆盖这些书籍的正文、进度和笔记。','确认恢复'))return;await storage.merge(payload.books);await bookstore.replaceSources(payload.bookSources);settings=sanitizeSettings(payload.settings);minutes=Math.max(minutes,Number(payload.minutes)||0);await storage.set('settings',settings);await storage.set('minutes',minutes);books=await storage.all();render();toast('备份已恢复');}catch(err){report(err);}finally{event.target.value='';}});
+document.querySelector('#backup-input').addEventListener('change',async event=>{
+  try{
+    const file=event.target.files[0];if(!file)return;
+    if(file.size>128*1024*1024)throw Error('备份超过 128 MB');
+    const payload=validateBackup(JSON.parse(await file.text()));
+    const changed=books.some(b=>payload.books.some(item=>item.id===b.id))||
+      (bookstore.sources.length&&payload.bookSources&&!sameData(bookstore.sources,payload.bookSources));
+    if(changed&&!await confirmChange('从本地备份恢复？','备份中的同一 ID 书籍会覆盖本地记录，备份包含的书源列表和阅读设置也会替换本地配置。','确认恢复'))return;
+    const nextSettings=sanitizeSettings(payload.settings),nextMinutes=Math.max(minutes,Number(payload.minutes)||0);
+    const remove=books.filter(b=>b.demo&&!b.lastReadAt&&!b.favorite&&!b.notes.length&&!b.bookmarks.length&&
+      payload.books.some(item=>item.demo)&&!payload.books.some(item=>item.id===b.id)).map(b=>b.id);
+    await storage.syncLibrary({books:payload.books,bookSources:payload.bookSources??bookstore.sources,remove,
+      preferences:{settings:nextSettings,minutes:nextMinutes}});
+    settings=nextSettings;minutes=nextMinutes;books=await storage.all();await bookstore.load();
+    render();toast('备份已恢复');
+  }catch(err){report(err);}finally{event.target.value='';}
+});
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
     chapterPrefetch.stop();stopSpeech();

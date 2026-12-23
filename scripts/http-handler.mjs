@@ -4,7 +4,7 @@ import {fetchPage} from './network.mjs';
 import {createLanTransport} from './lan-transport.mjs';
 import {githubRequest} from './github.mjs';
 const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.json':'application/json'};
-export function createHandler({root,port,fetchRemote=fetchPage,getStatus}) {
+export function createHandler({root,port,fetchRemote=fetchPage,getStatus,github=githubRequest}) {
   root=path.resolve(root);let pending=0;
   const lan=createLanTransport();
   return async(req,res)=>{
@@ -23,7 +23,7 @@ export function createHandler({root,port,fetchRemote=fetchPage,getStatus}) {
       try{
         const parts=[];let size=0;
         for await(const chunk of req){size+=chunk.length;if(size>1200000)throw Error('备份分块过大');parts.push(Buffer.from(chunk));}
-        send(200,await githubRequest(JSON.parse(Buffer.concat(parts).toString('utf8'))));
+        send(200,await github(JSON.parse(Buffer.concat(parts).toString('utf8'))));
       }catch(err){send(400,{error:err.message});}
       return;
     }

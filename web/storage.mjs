@@ -13,13 +13,17 @@ export const storage={
   remove:id=>run('books','readwrite',s=>s.delete(id)),
   get:key=>run('meta','readonly',s=>s.get(key)),
   set:(key,value)=>run('meta','readwrite',s=>{if(key==='bookSources'||key==='deleted')s.put(Date.now(),'libraryRevision');return s.put(value,key);}),
-  async syncLibrary({books,bookSources,deleted,remove=[],clearDraft=false}){
+  async syncLibrary({books,bookSources,deleted,remove=[],clearDraft=false,preferences}){
     const db=await dbPromise;
     return new Promise((resolve,reject)=>{
       const tx=db.transaction(['books','meta'],'readwrite');
       tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('同步写入失败'));
       try{
         if(deleted)tx.objectStore('meta').put(deleted,'deleted');
+        if(preferences){
+          tx.objectStore('meta').put(preferences.settings,'settings');
+          tx.objectStore('meta').put(preferences.minutes,'minutes');
+        }
         if(clearDraft)tx.objectStore('meta').delete('draft');
         tx.objectStore('meta').put(Date.now(),'libraryRevision');
         for(const id of remove)tx.objectStore('books').delete(id);

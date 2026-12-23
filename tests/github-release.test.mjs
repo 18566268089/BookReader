@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {githubRequest} from '../scripts/github.mjs';
-import {publish,tag,sha256} from '../scripts/publish.mjs';
+import {publish,tag,sha256,exeNames,assetNames} from '../scripts/publish.mjs';
 import {openRepository} from '../web/github.mjs';
 import {generateKeyPairSync,sign} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -56,13 +56,15 @@ test('draft is published only after all uploads and an exact digest match',async
       if(url.endsWith('/commits/'+commit))return Response.json({sha:commit});
       if(url.endsWith('/releases')&&method==='POST'){drafted=JSON.parse(body).draft;return Response.json({id:19,draft:true});}
       if(url.startsWith('https://uploads.github.com/')){
-        assert.equal(drafted,true);uploads++;
+        assert.equal(drafted,true);assert.equal(new URL(url).searchParams.get('name'),assetNames[uploads]);uploads++;
         return Response.json({size:body.length,digest:'sha256:'+(good?sha256(body):'0'.repeat(64))});
       }
-      if(method==='PATCH'){assert.equal(uploads,4);published=true;return Response.json({draft:false,tag_name:tag,html_url:'published'});}
+      if(method==='PATCH'){assert.equal(uploads,8);published=true;return Response.json({draft:false,tag_name:tag,html_url:'published'});}
       return Response.json({private:false});
     };
-    const result=publish({apk,desktop:apk,signature:apk,commit,token:'test-only',fetcher});
+    const executables=Object.fromEntries(exeNames.flatMap(name=>[[name,apk],[name+'.sig',apk]]));
+    assert.equal(assetNames.length,8);
+    const result=publish({apk,desktop:apk,signature:apk,executables,commit,token:'test-only',fetcher});
     if(good)assert.equal(await result,'published');else await assert.rejects(result,/校验失败/);
     assert.equal(published,good);
   }

@@ -1,3 +1,4 @@
+import {createPublicKey} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import {detectAndroidEnvironment} from './android-environment.mjs';
 import {zipStore} from '../web/epub.mjs';
 import {runtimeFiles} from './backend-status.mjs';
 import {verifyBundle} from './windows-update.mjs';
-import {apkName,desktopName,tag,publish,sha256} from './publish.mjs';
+import {apkName,desktopName,exeNames,tag,publish,sha256} from './publish.mjs';
 import {version,releaseRepo} from '../web/release.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));process.chdir(root);
@@ -32,6 +33,12 @@ async function main(){
     commit=git('rev-parse','HEAD');
   }
   run(process.execPath,['--test','tests/*.test.mjs'],true);
+  if(process.platform==='win32'){
+    const buildEnv={...env};
+    for(const key of Object.keys(buildEnv))if(key.startsWith('BOOKREADER_')||key.startsWith('KEYSTORE_'))delete buildEnv[key];
+    for(const script of ['desktop/build.mjs','desktop/smoke.mjs'])
+      execFileSync(process.execPath,[script],{env:buildEnv,windowsHide:true,stdio:'inherit'});
+  }
   run(process.execPath,['scripts/build-apk.mjs','--release',...(verify?['--verify']:[])],true);
   const {javaHome,androidSdk}=await detectAndroidEnvironment({projectRoot:root});
   const tools=path.join(androidSdk,'build-tools','35.0.0'),apk=verify?'dist/BookReader-rehearsal.apk':'dist/BookReader-release.apk';
@@ -45,6 +52,22 @@ async function main(){
     throw Error('APK 包名、版本或调试状态异常');
   const signDesktop=args=>execFileSync(path.join(javaHome,'bin','java'),['scripts/SignDesktop.java',...args],{env,windowsHide:true});
   const der=signDesktop([]);
+  const official=createPublicKey(fs.readFileSync('desktop/release-public.pub')).export({type:'spki',format:'der'});
+  if(!verify&&!der.equals(official))throw Error('Windows 更新公钥与正式发布密钥不一致');
+  const windowsRoot='dist/windows/';
+  const manifest=JSON.parse(fs.readFileSync(windowsRoot+'windows-build.json','utf8'));
+  if(manifest.version!==version)throw Error('Windows EXE 版本不一致');
+  const executables={};
+  for(const name of exeNames){
+    const file=windowsRoot+name,bytes=fs.readFileSync(file);
+    if(bytes.toString('ascii',0,2)!=='MZ'||bytes.length<1024*1024||manifest.files[name]!==sha256(bytes))
+      throw Error('Windows 构建附件校验失败 '+name);
+    const sig=signDesktop([file]);
+    verifyBundle(bytes,sig,der);
+    fs.writeFileSync(file+'.sig',sig);
+    executables[name]=bytes;executables[name+'.sig']=sig;
+    console.log('Windows EXE 已核验签名 '+name);
+  }
   const files=new Set(['Start-BookReader.cmd','scripts/start.mjs',...runtimeFiles,
     ...fs.readdirSync('web').filter(name=>/^[\w-]+\.(mjs|html|css|svg)$/.test(name)).map(name=>'web/'+name)]);
   const desktop=Buffer.from(zipStore([['release-public.der',der],...Array.from(files,name=>[name,fs.readFileSync(name)])]));
@@ -59,6 +82,6 @@ async function main(){
   fs.writeFileSync('dist/'+apkName,content);
   fs.writeFileSync('dist/'+apkName+'.sha256',sha256(content)+'  '+apkName+'\n');
   console.log('已生成签名发布包 dist/'+apkName);
-  if(upload)console.log('发布完成',await publish({apk:content,desktop,signature,token,commit}));
+  if(upload)console.log('发布完成',await publish({apk:content,desktop,signature,executables,token,commit}));
 }
 main().catch(err=>{console.error('发布中止：'+err.message);process.exitCode=1;});

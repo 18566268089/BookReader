@@ -6,18 +6,18 @@ export async function bridge(op,args={}){
     return nativeCall('github',[op,JSON.stringify(args)],op==='install'?600000:120000);
   }
   const response=await fetch('/api/github',{method:'POST',headers:{'Content-Type':'application/json','X-BookReader':'1'},
-    body:JSON.stringify({op,...args}),signal:AbortSignal.timeout(100000)});
+    body:JSON.stringify({op,...args}),signal:AbortSignal.timeout(op==='install'?600000:100000)});
   if(response.status===404)throw Error('请重启 Windows 阅读器服务');
   const result=await response.json();
   if(result.error)throw Error(result.error);
   return result;
 }
 export const checkRelease=async()=>{
-  const {status,data,portable}=await bridge('latest');
+  const {status,data,portable,windowsKind}=await bridge('latest');
   if(status===404)throw Error('尚无可访问的正式发布版本');
   if(status!==200)throw Error('检查更新失败，HTTP '+status);
-  const info=releaseInfo(data,undefined,!window.BookReaderNative);
-  return info&&{...info,portable};
+  const info=releaseInfo(data,undefined,windowsKind||!window.BookReaderNative);
+  return info&&{...info,portable,windowsKind};
 };
 function failure({status,data}){
   const conflict=status===409||status===422&&/sha|already exists/i.test(data?.message||'');

@@ -1,12 +1,31 @@
 # 拾页 · BookReader
 
-面向 Windows 浏览器和 Android 的电子阅读器。当前版本为 0.3.0。
+面向 Windows 桌面、浏览器和 Android 的中文电子阅读器。
+
+## Windows 桌面版
+
+在 [正式发布页](https://github.com/18566268089/BookReader/releases/latest) 下载适合你的 Windows x64 版本。两个 EXE 都内置运行环境，双击即可打开独立窗口，无需另装 Node.js。
+
+- **安装版** `BookReader-Setup-版本号.exe` 提供安装向导和开始菜单快捷方式。
+- **免安装版** `BookReader-Portable-版本号.exe` 可直接运行，请放在可写文件夹中以便更新。首次启动需要解压运行文件，请稍候。
+
+两种版本共用当前 Windows 用户的 `%APPDATA%\BookReader` 书库。切换版本请先退出已运行的拾页。免安装版的数据留在本机，复制 EXE 到其他电脑时，请另外导出备份或同步。
+
+### 从浏览器版迁移
+
+1. 使用原来的浏览器配置和端口打开旧版，进入「设置 → 本地备份与恢复 → 导出完整备份」，等待 JSON 文件保存完成。
+2. 启动任一 EXE，在首次书架点击「选择备份文件」，也可在设置里选择「从文件恢复」。导入后检查书籍、进度、书签、笔记、缓存、书源和阅读设置。原浏览器数据保持不变。单个备份上限 128 MB。
+3. 云备份凭据、局域网配对和未完成的下载任务不会随本地 JSON 迁移。需要时重新连接或配对。如使用云备份迁移本地正文和在线缓存，请先在旧版打开相应内容选项并完成同步。
+
+应用内更新会核对所选版本的 SHA-256 和发布签名，确认后退出更新。安装版打开安装向导，免安装版替换原文件并重启。EXE 附带独立的 `.sig` 签名，未配置 Windows Authenticode 证书，系统可能显示未知发布者。
 
 ## 启动与构建
 
 | 操作 | 项目根目录入口 |
 |---|---|
-| Windows 阅读器 | `Start-BookReader.cmd` |
+| 构建 Windows 双版本 | `npm run windows:build` |
+| 测试 Windows 双版本 | `npm run windows:test` |
+| Windows 浏览器版 | `Start-BookReader.cmd` |
 | 手机界面预览 | `Start-BookReader-Mobile.cmd` |
 | 重启手机预览服务 | `Restart-BookReader-Mobile.cmd` |
 | 检查 Android 构建环境 | `Check-Android-Environment.cmd` |
@@ -15,7 +34,7 @@
 | 使用 HTTP/Mixed 代理准备工具 | `Setup-Android-Proxy.cmd` |
 | 将项目内工具迁移到 C 盘 | `Move-Android-Tools.cmd` |
 
-需要 Node.js 22 或更新版本。Windows 界面通过本地服务打开，不要直接双击 `web/index.html`。默认地址为 `http://127.0.0.1:4173`。手机预览模拟屏幕尺寸及网页功能，不需要 Android 模拟器；原生按键、系统栏等行为仍需手机验证。
+源码开发和旧版 ZIP 需要 Node.js 22 或更新版本，构建 EXE 请使用 Windows x64 和 Node.js 24。浏览器版通过本地服务打开，不要直接双击 `web/index.html`。默认地址为 `http://127.0.0.1:4173`。手机预览模拟屏幕尺寸及网页功能，不需要 Android 模拟器；原生按键、系统栏等行为仍需手机验证。
 
 ## 阅读功能
 
@@ -62,7 +81,7 @@
 
 ## 版本更新和发布
 
-「偏好设置 → 版本更新」可手动检查或开启启动检查。Android 下载新版后校验签名、包名、版本及 SHA-256，按系统提示允许安装并确认。调试签名和正式签名不能互相覆盖，迁移前务必备份。Windows 便携版安装新版后，关闭旧服务并重新运行原目录的 `Start-BookReader.cmd`。源码运行时只提供便携包下载入口，保留开发目录。继续使用同一浏览器配置和原本的端口即可访问原有书库。
+「偏好设置 → 版本更新」可手动检查或开启启动检查。Android 下载新版后校验签名、包名、版本及 SHA-256，按系统提示允许安装并确认。调试签名和正式签名不能互相覆盖，迁移前务必备份。旧版 Windows 浏览器 ZIP 安装新版后，关闭旧服务并重新运行原目录的 `Start-BookReader.cmd`。源码运行时只提供便携包下载入口，保留开发目录。继续使用同一浏览器配置和原本的端口即可访问原有书库。
 
 推送到 `main` 会自动完成版本检查、测试、签名和 GitHub Releases 发布。默认递增补丁号和 Android 版本码。开发中的改动请保留在开发分支。本地签名发版、GitHub Actions 发布、附件与回滚见 [发版指南](docs/release.md)。
 
