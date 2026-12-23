@@ -299,7 +299,8 @@ public class MainActivity extends Activity {
         long remaining=deadline-android.os.SystemClock.elapsedRealtime();
         if(remaining<=0)throw new SocketTimeoutException("Request deadline exceeded");
         HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout((int)Math.min(10000,remaining));c.setReadTimeout((int)Math.min(10000,remaining));c.setInstanceFollowRedirects(false);
-        c.setRequestProperty("User-Agent",readerUserAgent);c.setRequestProperty("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");c.setRequestProperty("Connection","close");c.setRequestProperty("Accept-Encoding","identity");
+        c.setRequestProperty("User-Agent",SourceAddressPolicy.isCatalogHost(url.getHost())?"BookReader/0.1 (personal offline reading)":readerUserAgent);
+        c.setRequestProperty("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");c.setRequestProperty("Connection","close");c.setRequestProperty("Accept-Encoding","identity");
         c.setRequestProperty("Accept-Language","zh-CN,zh;q=0.9,en;q=0.6");c.setRequestProperty("Referer",new URL(url,".").toString());
         for(Map.Entry<String,List<String>> header:requestCookies.get(url.toURI(),Collections.emptyMap()).entrySet()){
             c.setRequestProperty(header.getKey(),String.join("; ",header.getValue()));

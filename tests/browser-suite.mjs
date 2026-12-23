@@ -187,6 +187,64 @@ try{
       click('.nav-item[data-page="library"]');await ready('.book-card');
     }finally{window.BookReaderNative=previous;}
   });
+  await test('recommendations, subscriptions, validation and changing source preserve the current book',async()=>{
+    const previous=window.BookReaderNative;
+    const rules=['north','south'].map(name=>({
+      bookSourceName:name,bookSourceUrl:'https://'+name+'.example/',searchUrl:'/q?name={{key}}',
+      ruleSearch:{bookList:'.row!0',name:'a@text',bookUrl:'a@href'},
+      ruleToc:{chapterList:'li[1:]@a',chapterName:'text',chapterUrl:'href'},
+      ruleContent:{content:'class.main body@html'}
+    }));
+    const pages={'/rules':JSON.stringify(rules),'/q':'<div class="row">标题</div><div class="row"><a href="/story">换源样书</a></div>',
+      '/story':'<ul><li>卷</li><li><a href="/c">第一章</a></li></ul>'};
+    window.BookReaderNative={
+      fetchPage(id,url){const u=new URL(url);window.bookReaderNativeResult(id,{url,html:pages[u.pathname]||
+        '<div class="main body">'+u.hostname+' 风吹过小河，两岸的灯亮了起来。河面上的船在灯光下慢慢前行。</div>'});},
+      setFullscreen(id,fullscreen){window.bookReaderNativeResult(id,{fullscreen});}
+    };
+    const close=async()=>{click('#dialog [data-action="close-dialog"]');await until(()=>!document.querySelector('#dialog').open);};
+    const action=name=>click('[data-action="'+name+'"]');
+    try{
+      click('.nav-item[data-page="store"]');await ready('.store-layout');
+      click(innerWidth<=900?'.page-heading [data-action="store-manage"]':'.sources [data-action="store-manage"]');
+      await ready('.managing');click('.sources [data-action="source-picks"]');await ready('#source-preview');
+      assert(document.querySelectorAll('#source-preview input:checked').length>=8,'recommended sources incompatible');
+      await close();
+      action('source-feeds');await ready('#source-feed');
+      document.querySelector('#source-feed').value='https://north.example/rules';
+      action('feed-add');await ready('[data-action="feed-pause"]');
+      assert((await storage.get('bookSources')).length===2);
+      action('feed-remove');await until(()=>!document.querySelector('[data-action="feed-pause"]'));await close();
+      action('source-health');await ready('#source-query');
+      document.querySelector('#source-query').value='换源样书';
+      action('source-run');await until(()=>document.querySelectorAll('.probe-stages .pass').length===6);
+      assert(document.querySelector('#dialog').scrollWidth<=document.querySelector('#dialog').clientWidth+1,'check overflow');
+      await close();
+      click('.page-heading [data-action="store-manage"]');await ready('.store-layout:not(.managing)');
+      document.querySelector('#store-query').value='换源样书';action('store-search');
+      await until(()=>document.querySelectorAll('[data-action="store-read"]').length===2);
+      click('[data-action="store-read"][data-url="https://north.example/story"]');
+      await until(()=>document.querySelector('.reader-text')?.textContent.includes('north.example'));
+      const original=(await storage.all()).find(b=>b.title==='换源样书');
+      const switcher=(innerWidth<=900?'.tool-strip':'.reader-tools')+' [data-action="switch-source"]';
+      click(switcher);await ready('#switch-panel');action('switch-to');
+      await until(()=>document.querySelector('.reader-text')?.textContent.includes('south.example'));
+      const after=(await storage.all()).find(b=>b.title==='换源样书');
+      assert(after.id===original.id&&after.sourceUrl===original.sourceUrl&&after.chapters[0].url===original.chapters[0].url);
+      click(switcher);await ready('#dialog[open] #switch-panel');action('switch-to');
+      await until(()=>document.querySelector('.reader-text')?.textContent.includes('north.example'));
+      action('exit-reader');await ready('.book-card');
+      click('[data-action="book-menu"][data-id="'+after.id+'"]');await ready('#dialog[open] [data-action="delete-book"]');
+      action('delete-book');await ready('[data-action="confirm-delete"]');action('confirm-delete');
+      await until(()=>!document.querySelector('.book-card [data-id="'+after.id+'"]'));
+      click('.nav-item[data-page="store"]');await ready('.store-layout');
+      click(innerWidth<=900?'.page-heading [data-action="store-manage"]':'.sources [data-action="store-manage"]');
+      await ready('.managing');
+      for(const left of [1,0]){action('store-delete');await until(()=>document.querySelectorAll('.store-source').length===left);}
+      click('.page-heading [data-action="store-manage"]');await ready('.store-layout:not(.managing)');
+      click('.nav-item[data-page="library"]');await ready('.book-card');
+    }finally{window.BookReaderNative=previous;}
+  });
   await test('source form discovery skips account and external forms and prefers GET',()=>{
     const source={id:'test',name:'test',url:'https://books.example/',selectors:{}};
     const parse=html=>parseSourcePage(html,source.url,source,'山').form;

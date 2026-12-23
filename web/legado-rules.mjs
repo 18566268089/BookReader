@@ -1,3 +1,4 @@
+import {pickNodes,selectorSyntax} from './legado-syntax.mjs';
 import {htmlText} from './core.mjs';
 import {challengeType} from './chapter-analysis.mjs';
 
@@ -14,7 +15,7 @@ export function pageRoot(html){
 
 const isNode=value=>typeof Node!=='undefined'&&value instanceof Node;
 function pathParts(path){
-  let rest=path.replace(/^@json:/i,'').trim().replace(/^\$/,'');
+  let rest=path.replaceAll('.[','[').replace(/^@json:/i,'').trim().replace(/^\$/,'');
   const parts=[];
   while(rest){
     const m=rest.match(/^(?:\.?([\w\u0080-\uffff-]+)|\[(\*|-?\d+)\]|\[['"]([^'"]+)['"]\])/);
@@ -58,17 +59,27 @@ function xpathValues(root,rule){
 
 function select(root,part,css){
   if(!part||part==='self')return [root];
+  const slice=!css&&part.match(/(?:\[(!?[-\d:,]+)\]|(!\d+(?:,-?\d+)*))$/);
+  if(slice)part=part.slice(0,-slice[0].length);
   const index=part.match(/:eq\((-?\d+)\)$/i)||(!css&&part.match(/(?:\.(-?\d+)|\[(-?\d+)\])$/));
   if(index)part=part.slice(0,-index[0].length);
+  const contains=part.match(/:contains(?:Own)?\(([^()]*)\)$/i);
+  if(contains)part=part.slice(0,-contains[0].length)||'*';
   const native=!css&&part.match(/^(class|id|tag|text)\.(.+)$/i);
   let items;
   if(part==='children'&&!css)items=[...root.children];
   else if(native?.[1]==='text'){
     items=Array.from(root.querySelectorAll('*')).filter(n=>n.textContent.trim()===native[2]&&!n.children.length);
   }else{
-    const selector=native?({class:'.',id:'#',tag:''})[native[1].toLowerCase()]+CSS.escape(native[2]):part;
-    items=Array.from(root.querySelectorAll(selector));
+    const selector=native?({class:'.',id:'#',tag:''})[native[1].toLowerCase()]+native[2].split(/\s+/).map(s=>CSS.escape(s)).join('.'):part;
+    items=Array.from(root.querySelectorAll(selector.replace(/\[([\w-]+[*^$|~]?=)([^\s"'[\]]+)\]/g,'[$1"$2"]')));
   }
+  if(contains){
+    const term=contains[1].replace(/^["']|["']$/g,'');
+    const own=/^:containsOwn/i.test(contains[0]);
+    items=items.filter(n=>(own?extract([n],'ownText',false).join(' '):n.textContent).includes(term));
+  }
+  if(slice)items=pickNodes(items,slice[1]||slice[2]);
   return index?[items.at(Number(index[1]??index[2]))].filter(Boolean):items;
 }
 function extract(nodes,attr,body){
@@ -103,43 +114,87 @@ function readOne(root,expr,list,body){
 }
 function evaluate(root,expr,list,body){
   for(const choice of expr.split('||')){
-    const values=choice.split('&&').flatMap(part=>readOne(root,part,list,body));
+    const groups=choice.split('%%').map(group=>group.split('&&').flatMap(part=>readOne(root,part,list,body)));
+    const values=groups.length===1?groups[0]:[];
+    if(groups.length>1)for(let i=0;i<Math.max(...groups.map(g=>g.length));i++)
+      for(const group of groups)if(i<group.length)values.push(group[i]);
     if(values.length)return values;
   }
   return [];
 }
 
-// Only uncomplicated cleanup patterns. Reject grouping, backreferences and
-// repeated wildcards instead of running arbitrary expensive patterns on the UI thread.
+// Patterns are untrusted. Regular substitutions forbid grouping and backreferences.
+// Capture extraction below validates its single group separately.
 function cleanupPattern(pattern){
+  // Support two lazy spans in short chapter labels; cap the candidate length for those rules.
   const atoms=pattern.replace(/\\[^0-9]|\[(?:\\.|[^\]\\])*\]/g,'x');
-  if(!pattern||pattern.length>180||/[(){}\\]/.test(atoms)||atoms.split('|').some(s=>(s.match(/[+*?]/g)||[]).length>1))
+  const double=atoms.split('|').some(s=>(s.replace(/([+*])\?/g,'$1').match(/[+*?]/g)||[]).length>1);
+  if(!pattern||pattern.length>180||/[(){}\\]/.test(atoms)||double&&atoms.split('|').some(s=>{
+    if((s.replace(/([+*])\?/g,'$1').match(/[+*?]/g)||[]).length<=1)return false;
+    return !/^[^*+?]+?\.\*\?[^*+?]+\.\*\?[^*+?]+$/.test(s)&&!/^x\*[^*+?]+\.[*+]\$?$/.test(s);
+  }))
     throw Error('暂不支持复杂正则替换');
   const regex=new RegExp(pattern,'g');
   if(regex.test(''))throw Error('清理规则不能匹配空文本');
-  return regex;
+  return {regex,double};
 }
-export function cleanupRule(rule){
+export function cleanupRule(rule,context={}){
+  rule=rule.replace(/\{\{(title|chapter.title|book.name)\}\}/g,(_,name)=>
+    String(context[name]||'__missing__').slice(0,120).replace(/[.*+?^${\}()|[\]\\]/g,'\\$&'));
+  if(rule.includes('{{'))throw Error('不支持动态清理表达式');
+  const capture=rule.match(/^(?:##)?([^#]{1,150})##([^#]{1,150})###$/);
+  if(capture){
+    const [,pattern,replacement]=capture;
+    const simple=pattern.match(/^([^()]*?)\(([^()]+)\)([^()]*)$/);
+    if(!simple||/[|]/.test(pattern)||/[+*?]/.test(simple[3][0]||'')||/\$[^1]/.test(replacement))throw Error('不支持此正则提取');
+    cleanupPattern(simple[1]+simple[2]+simple[3]);
+    const re=new RegExp(pattern);
+    return text=>{
+      const match=re.exec(text.slice(0,8192));
+      return match?replacement.replaceAll('$1',()=>match[1]).trim():'';
+    };
+  }
   const [pattern,replacement='',extra]=rule.replace(/^##/,'').split('##');
   if(extra!==undefined||replacement.length>100||/\$\d|@js:|<js\b/i.test(rule))throw Error('不支持此替换规则');
-  const regex=cleanupPattern(pattern);
+  const {regex,double}=cleanupPattern(pattern.replace(/([^\\])\|$/,'$1'));
   return text=>{
     let count=0;
-    return text.replace(regex,()=>{
+    const sub=()=>{
       if(++count>20000)throw Error('书源替换次数过多');
       return replacement;
-    }).trim();
+    };
+    if(double&&text.length>512)return text.split('\n').map(line=>line.length>512?line:line.replace(regex,sub)).join('\n').trim();
+    return text.replace(regex,sub).trim();
   };
+}
+// Only interpolate scalar JSON/selector values and per-catalog variables. Final URLs
+// still pass the same origin and public network checks as plain links.
+const tokens=/\{\{(\$[^{}]*|@[^{}]+|baseUrl)\}\}|@get:\{(\w+)\}/g;
+function expand(expr,root,context){
+  return expr.replace(tokens,(_,path,key)=>{
+    if(key)return encodeURIComponent(context[key]??'');
+    if(path==='baseUrl')return context.baseUrl||'';
+    const values=evaluate(root,path.replace(/^@(?!json:|xpath:|css:)/i,''),false,false);
+    return encodeURIComponent(String(values[0]??'').slice(0,2048));
+  });
 }
 export function validateRule(rule,list=false){
   if(typeof rule!=='string'||rule.length>2048)throw Error('规则格式或长度无效');
-  if(/(?:@js:|^js:|<js\b|\{\{|@(?:put|get|regex):|^:|%%)/i.test(rule))throw Error('含脚本或不支持的表达式');
+  rule=selectorSyntax(rule);
+  if(/(?:@js:|^js:|<js\b|@(?:put|regex):|^:)/i.test(rule))throw Error('含脚本或不支持的表达式');
   const [expr,...cleanup]=rule.split('##');
   if(!expr||list&&cleanup.length)throw Error('不支持此提取规则');
+  if(expr.includes('{{')||expr.includes('@get:')){
+    const rest=expr.replace(tokens,'');
+    if(list||/\{\{|@get:/.test(rest))throw Error('不支持此提取规则');
+    for(const [,path] of expr.matchAll(tokens))if(path&&path!=='baseUrl')validateRule(path.replace(/^@(?!json:|xpath:|css:)/i,''));
+    if(cleanup.length)cleanupRule(cleanup.join('##'));
+    return rule;
+  }
   if(cleanup.length)cleanupRule(cleanup.join('##'));
-  for(const path of expr.split(/\|\||&&/)){
-    const value=path.trim().replace(/^-/,'');
-    if(/^(?:@json:|\$)/i.test(value))pathParts(value);
+  for(const path of expr.split(/\|\||&&|%%/)){
+    const value=path.trim().replace(/^[+-]/,'');
+    if(/^(?:@json:|\$)/i.test(value)||value.includes('[*]'))pathParts(value);
     else if(typeof document!=='undefined'&&document.createElement){
       try{readOne(document.createElement('div'),value,list,false);}
       catch{throw Error('不支持此选择器或路径');}
@@ -149,15 +204,15 @@ export function validateRule(rule,list=false){
 }
 export function ruleList(root,rule){
   const reverse=rule.startsWith('-');
-  const nodes=evaluate(root,reverse?rule.slice(1):rule,true,false);
+  const nodes=evaluate(root,rule.replace(/^[+-]/,''),true,false);
   return reverse?nodes.reverse():nodes;
 }
-export function ruleText(root,rule,body=false){
+export function ruleText(root,rule,body=false,context={}){
   if(!rule)return '';
   const [expr,...cleanup]=rule.split('##');
-  const values=evaluate(root,expr,false,body);
+  const values=expr.includes('{{')||expr.includes('@get:')?[expand(expr,root,context)]:evaluate(root,expr,false,body);
   let text=values.filter(v=>v!=null&&typeof v!=='object').join(body?'\n\n':'\n').trim();
   if(body&&/<(?:div|p|br|span|article)\b/i.test(text))text=htmlText(text);
-  if(cleanup.length)text=cleanupRule(cleanup.join('##'))(text);
+  if(cleanup.length)text=cleanupRule(cleanup.join('##'),context)(text);
   return text;
 }

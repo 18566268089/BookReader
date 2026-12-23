@@ -9,11 +9,20 @@ import java.util.Locale;
 public final class SourceAddressPolicy {
     private SourceAddressPolicy() {}
 
+    // The curated directory rules target desktop markup on both platforms.
+    static boolean isCatalogHost(String host){
+        return "www.17k.com".equals(host)||"www.zggdwx.com".equals(host)
+                ||"www.guoxuemeng.com".equals(host)||"www.guwendao.net".equals(host)
+                ||"www.gushiji.org".equals(host)||"www.diancang.xyz".equals(host);
+    }
+
     public static void check(URL url,InetAddress[] addresses) throws IOException {
         String host=url.getHost().toLowerCase(Locale.ROOT);
         boolean proxyCompatible="https".equals(url.getProtocol())&&(url.getPort()==-1||url.getPort()==443)
-                &&("www.bqquge.org".equals(host)||"bqquge.org".equals(host)
-                ||"www.sudugu.cc".equals(host)||"sudugu.cc".equals(host));
+                &&(isCatalogHost(host)||"www.bqquge.org".equals(host)||"bqquge.org".equals(host)
+                ||"www.sudugu.cc".equals(host)||"sudugu.cc".equals(host)
+                ||"cdn.jsdelivr.net".equals(host)
+                ||"raw.githubusercontent.com".equals(host));
         if(addresses.length==0)throw new IOException("无法解析网站域名");
         for(InetAddress a:addresses){
             String blocked="不允许抓取本机或内网地址（"+host+" → "+a.getHostAddress()+"）";

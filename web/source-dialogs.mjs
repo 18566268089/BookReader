@@ -1,5 +1,6 @@
 import {escapeHtml as e,decodeText,safeHttpUrl} from './core.mjs';
 import {normalizeLegado,previewSources,mergeSources,sourceLimit} from './legado.mjs';
+import {picks} from './source-picks.mjs';
 import {btn,icon} from './ui.mjs';
 
 export function sourceDialogs({getSources,save,showDialog,closeDialog,toast,fetchPage}){
@@ -38,32 +39,33 @@ export function sourceDialogs({getSources,save,showDialog,closeDialog,toast,fetc
     submit.disabled=!count;
     submit.textContent='导入所选（'+count+'）';
   }
-  async function preview(el){
+  async function preview(el,recommended=false){
     const data=field('source-data');
-    draft=data.value.trim();
+    draft=recommended?JSON.stringify(picks):data.value.trim();
     if(!draft)throw Error('请选择文件，或粘贴 JSON 和链接');
+    const original=el.innerHTML;
     el.disabled=true;el.textContent='正在解析…';
     try{
       const text=/^https?:\/\//i.test(draft)?(await fetchPage(safeHttpUrl(draft))).html:draft;
-      if(!data.isConnected||!data.closest('dialog').open)return;
+      if(!recommended&&(!data.isConnected||!data.closest('dialog').open))return;
       const sources=getSources();
       rows=previewSources(text,sources);
       let slots=sourceLimit-sources.length;
       const valid=rows.filter(r=>r.source).length,duplicates=rows.filter(r=>r.previous).length;
-      showDialog('确认书源',`<div class="row between"><strong>新增 ${valid-duplicates} · 已有 ${duplicates} · 跳过 ${rows.length-valid}</strong>
+      showDialog(recommended?'推荐书源':'确认书源',`<div class="row between"><strong>新增 ${valid-duplicates} · 已有 ${duplicates} · 跳过 ${rows.length-valid}</strong>
         ${btn('source-select','全选新增',null,'link-btn')}</div>
-        <p class="help">按地址识别重复项。手动勾选重复项会更新规则，保留原来的排序和启用状态。最多保存 ${sourceLimit} 个书源。</p>
+        <p class="help">${recommended?'站内搜索建议输入完整书名。标有「索引」的书源仅搜索该站公开书单。请使用有权阅读的内容。':'按地址识别重复项。'}手动勾选重复项会更新规则，保留原来的排序和启用状态。最多保存 ${sourceLimit} 个书源。</p>
         <div id="source-preview">${rows.map(({source,name,previous,error,warning},i)=>`<label class="import-source">
           <span class="grow"><strong>${e(name)}</strong>
-            ${source?`<small>${e(source.url)}</small>`:''}
+            ${recommended?`<small>${picks[i].indexSearch?'索引':'站内搜索'} · 可试搜「${e(picks[i].sample)}」</small>`:''}${source?`<small>${e(source.url)}</small>`:''}
             <small class="${error?'error-text':'muted'}">${e(error||(previous?'已存在 · 勾选更新':source.enabled?'新增 · 已启用':'新增 · 已停用'))}</small>
             ${warning?`<small>${e(warning)}</small>`:''}</span>
           ${source?`<input type="checkbox" value="${i}" ${!previous&&slots-- > 0?'checked':''}>`:icon('alert')}
         </label>`).join('')}</div>`,
-        btn('source-back','返回')+btn('source-confirm','导入所选',null,'primary','id="source-confirm"'));
+        (recommended?btn('close-dialog','取消'):btn('source-back','返回'))+btn('source-confirm','导入所选',null,'primary','id="source-confirm"'));
       field('source-preview').onchange=updateCount;
       updateCount();
-    }finally{el.disabled=false;el.textContent='预览书源';}
+    }finally{el.disabled=false;el.innerHTML=original;}
   }
   function edit(source){
     const value={bookSourceName:source.name,bookSourceUrl:source.url,bookSourceType:0,enabled:source.enabled,...source.legado};
@@ -75,7 +77,7 @@ export function sourceDialogs({getSources,save,showDialog,closeDialog,toast,fetc
   return {edit,actions:{
     'source-open':()=>open(),
     'source-file':()=>field('source-file').click(),
-    'source-preview':preview,
+    'source-preview':preview,'source-picks':el=>preview(el,true),
     'source-back':()=>open(draft),
     'source-select'(){
       const inputs=additions();

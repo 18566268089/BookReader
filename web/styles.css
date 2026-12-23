@@ -423,7 +423,7 @@ body:has(dialog[open]),body.is-reading{overflow:hidden}
   .reader-head{padding-inline:7px;gap:5px;box-shadow:0 2px 16px #1b302c0a}
   .reader-tools{gap:0;margin-left:auto}
   .reader-tools .icon-btn{width:clamp(35px,10vw,44px)}
-  .reader-tools :is([data-action=toc],[data-action=add-note],[data-action=tts],[data-action=reader-settings]){display:none}
+  .reader-tools :is([data-action=switch-source],[data-action=toc],[data-action=add-note],[data-action=tts],[data-action=reader-settings]){display:none}
   .reader-foot{padding-inline:16px;background:var(--white);color:var(--ink);flex-direction:column;gap:0;border-radius:20px 20px 0 0;box-shadow:0 -2px 20px #1b302c0d}
   .chapter-strip{height:57px;gap:9px}
   .chapter-nav{font-size:14px;gap:0}
@@ -463,3 +463,24 @@ body:has(dialog[open]),body.is-reading{overflow:hidden}
   .tool-strip button{display:flex;justify-content:center}.chapter-strip{height:44px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Source management and reader switching */
+.source-tools,.switch-list,.probe-stages{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:16px 0}
+.source-tools button,.switch-list button{padding:10px 6px;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:14px;gap:6px}
+.source-tools .ico{width:17px;height:17px;flex-shrink:0}
+.source-tools button:first-child{background:var(--tint);color:var(--green);border-color:transparent}
+.probe-controls label{display:flex;align-items:center;gap:8px;font-size:14px;margin:10px 0;line-height:1.45}
+.probe-controls input[type=checkbox]{flex:none;width:18px;height:18px;accent-color:var(--green)}
+.probe-row{border-top:1px solid var(--line);padding:15px 0;overflow-wrap:anywhere}
+.probe-row small{display:block;line-height:1.6;margin:5px 0}
+.probe-stages{grid-template-columns:repeat(3,minmax(0,1fr));margin:8px 0}
+.probe-stages span{padding:5px 0;border-radius:8px;background:var(--field);font-size:13px;text-align:center;color:var(--muted)}
+.probe-stages .pass,.probe-stages .running{color:var(--green);background:var(--tint)}
+.probe-stages .fail,.probe-stages .unknown{color:var(--danger)}
+#source-run,.subscription-list .input-row{margin:18px 0 12px}
+#source-days{width:auto;flex:none}
+#source-label{min-width:0}
+.source-name .probe-label{color:var(--green)}
+#switch-status{font-size:14px;overflow-wrap:anywhere}
+#store-results .empty .mobile .wide{margin-top:10px}
+@media(max-width:390px){.source-tools button{font-size:13px}.source-tools .ico{display:none}.tool-strip button{padding-inline:2px;min-width:0}}

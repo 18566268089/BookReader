@@ -1,4 +1,5 @@
 import {createChapterPrefetcher} from './chapter-prefetch.mjs';
+import {sourceSwitch,readPreferred} from './source-switch.mjs';
 import {createBookstore} from './bookstore.mjs';
 import {legadoChapter} from './legado.mjs';
 import {normalizeBookSource} from './book-sources.mjs';
@@ -51,7 +52,7 @@ const bookstore=createBookstore({recordDelete,storage,fetchPage,getCatalog,shell
 });
 const background=createBackgroundSync({host:()=>window.BookReaderNative,hidden:()=>document.hidden,storage});
 let savingOnHide=false,refreshAfterSync=false;
-const syncIdle=()=>!jobBusy&&!jobPromise&&!dialog.open&&!savingOnHide&&
+const syncIdle=()=>!bookstore.maintaining&&!jobBusy&&!jobPromise&&!dialog.open&&!savingOnHide&&
   (active?document.hidden&&background.available&&(readerReady||refreshAfterSync):
     page==='library'||page==='settings');
 const sameData=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -404,12 +405,28 @@ function renderSettings(){
 function applyReaderSettings(){const el=document.querySelector('.reader');if(!el)return;el.dataset.theme=settings.theme;dialog.dataset.theme=settings.theme;el.dataset.mode=settings.mode;const themes={paper:['#f8f2e5','#302f29'],light:['#fffefa','#303930'],green:['#e4ecde','#344a37'],dark:['#152523','#c3c9bc']};const [bg,ink]=themes[settings.theme]||themes.paper;el.style.cssText=`--read-bg:${bg};--read-ink:${ink};--read-size:${settings.fontSize}px;--read-line:${settings.lineHeight};--read-width:${settings.width}px;--read-font:${settings.font==='sans'?'"Microsoft YaHei",system-ui':'var(--serif)'};--brightness:${settings.brightness/100}`;}
 let pagination=null,readerResizeObserver=null,chapterTurning=false;
 let chapterLoad=null,readerNavigation=0;
-const loadOnlineChapter=createOnlineChapterLoader((chapter,selector,book)=>{
+function originalChapter(chapter,selector,book){
   if(selector?.legado){
     const source=bookstore.sources.find(s=>s.id===book.bookSourceId);
-    return legadoChapter(fetchPage,chapter,source?.legado?.ruleContent||selector.legado);
+    return legadoChapter(fetchPage,chapter,source?.legado?.ruleContent||selector.legado,book.title);
   }
   return getChapter(fetchPage,chapter,selector);
+}
+const loadOnlineChapter=createOnlineChapterLoader((chapter,selector,book)=>
+  readPreferred(book,chapter,bookstore.sources,fetchPage,()=>originalChapter(chapter,selector,book)));
+const switching=sourceSwitch({current,bookstore,fetchPage,original:originalChapter,showDialog,
+  async commit(book,index,{text,preferredSource}){
+    chapterPrefetch.stop();
+    clearTimeout(saveTimer);
+    updatePosition();
+    const next={...book,preferredSource,lastReadAt:Date.now(),chapters:book.chapters.map((c,i)=>i===index?{...c,text}:c)};
+    await persist(next);
+    books=books.map(b=>b===book?next:b);
+    if(current()!==next)return;
+    ++readerNavigation;chapterLoad=null;
+    closeDialog();renderReader();resumeChapterPrefetch();
+    toast(preferredSource?'已切换至 '+preferredSource.name:'已恢复原书源');
+  }
 });
 const chapterPrefetch=createChapterPrefetcher({load:loadOnlineChapter,
   shouldRun:book=>books.includes(book)&&active===book.id&&!document.hidden&&!jobBusy&&isChapterLoaded(book.chapters[book.position.chapter]),
@@ -421,7 +438,7 @@ function resumeChapterPrefetch(){const book=current();if(book)chapterPrefetch.sc
 function chapterBody(book,chapter){
   if(isChapterLoaded(chapter)||!book.online)return readingParagraphs(chapter.text).map(p=>`<p>${e(p)}</p>`).join('');
   const failed=chapterLoad?.bookId===book.id&&chapterLoad?.url===chapter.url&&chapterLoad.error;
-  return `<div class="online-chapter-state" role="status"><h2>${failed?'\u672c\u7ae0\u52a0\u8f7d\u5931\u8d25':'\u6b63\u5728\u52a0\u8f7d\u7ae0\u8282\u2026'}</h2><div>${failed?e(chapterLoad.error):'\u6309\u7ae0\u5728\u7ebf\u8bfb\u53d6\uff0c\u65e0\u9700\u6574\u672c\u4e0b\u8f7d'}</div>${failed?btn('retry-online','\u91cd\u8bd5','link','primary')+(chapterLoad.diagnostic?btn('chapter-failure-details','\u67e5\u770b\u5931\u8d25\u9875\u9762','search'):'' ):''}</div>`;
+  return `<div class="online-chapter-state" role="status"><h2>${failed?'\u672c\u7ae0\u52a0\u8f7d\u5931\u8d25':'\u6b63\u5728\u52a0\u8f7d\u7ae0\u8282\u2026'}</h2><div>${failed?e(chapterLoad.error):'\u6309\u7ae0\u5728\u7ebf\u8bfb\u53d6\uff0c\u65e0\u9700\u6574\u672c\u4e0b\u8f7d'}</div>${failed?btn('retry-online','\u91cd\u8bd5','link','primary')+btn('switch-source','换源','sync')+(chapterLoad.diagnostic?btn('chapter-failure-details','\u67e5\u770b\u5931\u8d25\u9875\u9762','search'):'' ):''}</div>`;
 }
 function renderReader(pageEntry=0){
   document.body.classList.add('is-reading');
@@ -429,7 +446,7 @@ function renderReader(pageEntry=0){
   const chapter=c.title.match(/^(第[^\s]{1,12}[章节回卷篇])\s*(.+)$/u);
   const pct=bookProgress(b);
   const tools=[['toc','目录','list'],['add-note','摘录','note'],['tts','朗读','audio'],
-    ['night',settings.theme==='dark'?'日读':'夜读',settings.theme==='dark'?'sun':'moon'],['reader-settings','排版','font']];
+    ...(b.online?[['switch-source','换源','sync']]:[]),['night',settings.theme==='dark'?'日读':'夜读',settings.theme==='dark'?'sun':'moon'],['reader-settings','排版','font']];
   app.innerHTML=`<section class="reader">
     <div class="reader-mini-head">${ib('exit-reader','返回书库','back')}<span class="reader-mini-title grow">${e(b.title)}</span><span class="chapter-name">${e(chapter?.[2]||c.title)}</span></div>
     <div class="reader-mini-foot">
@@ -439,7 +456,7 @@ function renderReader(pageEntry=0){
     <header class="reader-head">${ib('exit-reader','返回书架','back')}<span class="book-name">${e(b.title)}</span>
       <small class="grow desktop">${e(b.author)}</small>
       <div class="reader-tools">${ib('toc','目录','list')}${ib('search-book','全文搜索','search')}${ib('add-mark','添加书签','bookmark')}
-        ${ib('add-note','摘录与笔记','note')}${ib('tts','朗读','audio')}${ib('reader-settings','阅读设置','settings')}${ib('fullscreen','全屏','full')}</div>
+        ${ib('add-note','摘录与笔记','note')}${ib('tts','朗读','audio')}${b.online?ib('switch-source','换源','sync'):''}${ib('reader-settings','阅读设置','settings')}${ib('fullscreen','全屏','full')}</div>
       <aside class="chapters rail"><h2>章节目录</h2><div class="dialog-list"></div></aside>
       <aside class="type-rail rail"><h2>阅读设置</h2>${readingOptions(true)}</aside>
     </header>
@@ -629,7 +646,7 @@ function validateBackup(data){if(data.bookSources!==undefined){if(!Array.isArray
 function sanitizeSettings(input={}){const out={...defaults};for(const [key,min,max] of [['fontSize',14,36],['lineHeight',1.5,2.5],['width',600,1100],['brightness',45,100],['ttsRate',0.75,2]])if(Number.isFinite(Number(input[key])))out[key]=Math.max(min,Math.min(max,Number(input[key])));for(const [key,values] of [['theme',['paper','light','green','dark']],['font',['serif','sans']],['mode',['scroll','page']]])if(values.includes(input[key]))out[key]=input[key];return out;}
 
 const actions={
-  ...bookstore.actions,
+  ...bookstore.actions,...switching,
   ...background.actions,...lan.actions,...cloud.actions,
   async nav(el){readerNavigation++;chapterPrefetch.stop();await flushPosition();stopSpeech();active=null;page=el.dataset.page;pref='';importView='';searching=false;query='';render();window.scrollTo(0,0);},
   'confirm-change'(){dialog.close('approved');},
@@ -850,6 +867,10 @@ async function init(){
     await background.init();
     render();
     await cloud.init().catch(report);lan.init().catch(report);
+    const maintain=()=>bookstore.tick(()=>!document.hidden&&!active&&syncIdle()&&!lan.busy&&!cloud.busy).catch(report);
+    setInterval(maintain,60000);
+    document.addEventListener('visibilitychange',maintain);
+    maintain();
   }catch(err){
     console.error('Reader initialization failed:',err);
     const title=libraryReady?'阅读器启动失败':'无法打开本地书库';

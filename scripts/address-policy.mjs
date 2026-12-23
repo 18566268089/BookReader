@@ -2,7 +2,8 @@ import net from 'node:net';
 
 // These are explicitly supplied book sources. Only hostname-based HTTPS requests
 // may use a proxy's synthetic benchmark address; direct IP input stays blocked.
-const fakeIpSources=new Set(['bqquge.org','www.bqquge.org','sudugu.cc','www.sudugu.cc']);
+const fakeIpSources=new Set(['bqquge.org','www.bqquge.org','sudugu.cc','www.sudugu.cc',
+  'www.17k.com','www.zggdwx.com','www.guoxuemeng.com','www.guwendao.net','www.gushiji.org','www.diancang.xyz','cdn.jsdelivr.net','raw.githubusercontent.com']);
 
 export function isFakeIpAddress(address) {
   if(net.isIP(address)!==4)return false;
