@@ -3,6 +3,9 @@ import {storage} from '../web/storage.mjs';
 import {parseCatalog,parseChapter,getChapter,getCatalog} from '../web/scraper.mjs';
 import {readEpub,writeEpub} from '../web/epub.mjs';
 import {parseSourcePage} from '../web/book-sources.mjs';
+import {picks} from '../web/source-picks.mjs';
+import {normalizeLegado} from '../web/legado.mjs';
+import {probeSource} from '../web/source-health.mjs';
 const report=document.querySelector('#report'),results=[];
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const assert=(condition,message='Assertion failed')=>{if(!condition)throw new Error(message);};
@@ -14,6 +17,31 @@ const catalogHtml='<html><head><meta property="og:novel:book_name" content="测�
 const chapterHtml='<html><body><h1>第一章 风起</h1><div id="chaptercontent">风从河边吹来，树影摇晃。她推开门，把这一天的故事写在纸上。<br><br>河岸边的路很长，远处的灯还亮着。<script>window.chapterExecuted=true</script><div class="ads">恶意广告</div><br>请收藏本站，记住最新网址。</div><a href="1_2.html">下一页</a><a href="2.html">下一章</a></body></html>';
 try{
   await ready('.book-card');
+  await test('novel sources parse search results, direct catalogs and chapter text',async()=>{
+    const title='山间来信',link='<a href="/book">'+title+'</a>';
+    const chapter='<li><a href="/book/1">第一章 山间</a></li>';
+    const text='山脚下的邮局开门了，邮递员把第一封信放进了绿色的邮袋。';
+    const directory='<div id="list"><ul>'+chapter+'</ul></div>';
+    const cases=[
+      ['www.bqquge.org','<div class="itemtxt"><h3>'+link+'</h3></div>',directory,'<div class="con"><p>'+text+'</p></div>'],
+      ['www.sudugu.cc','<div class="item"><div class="itemtxt"><h1><i>万字</i><a href="/book#dir">'+title+'</a></h1></div></div>'+directory,directory,'<div class="con">'+text+'</div>'],
+      ['www.sudugu.cc','<div id="fengtui"><div class="itemtxt"><h3>'+link+'</h3></div></div>',directory,'<div class="con">'+text+'</div>'],
+      ['www.biquge7.xyz','<div class="item_title"><div class="title">'+link+'</div></div>',
+        '<div class="list"><ul>'+chapter+'</ul></div>','<div class="text">'+text+'</div>'],
+      ['www.biquge8.xyz','<div class="w100"><a href="/book"><h2>'+title+'</h2></a></div>',
+        '<div id="showbox1"><ul class="chapter_list">'+chapter+'</ul></div>','<div id="bodybox">'+text+'</div>']
+    ];
+    for(const [host,search,toc,body] of cases){
+      const base='https://'+host,source=normalizeLegado(picks.find(p=>p.bookSourceUrl===base+'/'));
+      const result=await probeSource(source,title,async url=>{
+        if(url.includes(encodeURIComponent(title)))return {url:search.includes('#dir')?base+'/book':url,html:search};
+        if(url===base+'/book')return {url,html:toc};
+        if(url===base+'/book/1')return {url,html:body};
+        throw Error('Unexpected URL '+url);
+      });
+      assert(result.ok&&result.title===title&&result.count===1,host+' '+result.message);
+    }
+  });
   await test('cloud settings and update controls are reachable without overflowing',async()=>{
     click('[data-page="settings"]');await ready('#cloud-repo');
     const visible=s=>document.querySelector(s)?.getBoundingClientRect().width>0;
@@ -208,7 +236,7 @@ try{
       click('.nav-item[data-page="store"]');await ready('.store-layout');
       click(innerWidth<=900?'.page-heading [data-action="store-manage"]':'.sources [data-action="store-manage"]');
       await ready('.managing');click('.sources [data-action="source-picks"]');await ready('#source-preview');
-      assert(document.querySelectorAll('#source-preview input:checked').length>=8,'recommended sources incompatible');
+      assert(document.querySelectorAll('#source-preview input:checked').length>=10,'recommended sources incompatible');
       await close();
       action('source-feeds');await ready('#source-feed');
       document.querySelector('#source-feed').value='https://north.example/rules';

@@ -1,4 +1,4 @@
-export const version='0.3.11',releaseRepo='18566268089/BookReader';
+export const version='0.3.12',releaseRepo='18566268089/BookReader';
 export const windowsExeName=(kind,v=version)=>{
   if(!['setup','portable'].includes(kind))throw Error('未知 Windows 版本');
   return 'BookReader-'+(kind==='setup'?'Setup':'Portable')+'-'+v+'.exe';

@@ -11,7 +11,8 @@ public final class SourceAddressPolicy {
 
     // The curated directory rules target desktop markup on both platforms.
     static boolean isCatalogHost(String host){
-        return "www.17k.com".equals(host)||"www.zggdwx.com".equals(host)
+        return "www.biquge7.xyz".equals(host)||"www.biquge8.xyz".equals(host)
+                ||"www.17k.com".equals(host)||"www.zggdwx.com".equals(host)
                 ||"www.guoxuemeng.com".equals(host)||"www.guwendao.net".equals(host)
                 ||"www.gushiji.org".equals(host)||"www.diancang.xyz".equals(host);
     }

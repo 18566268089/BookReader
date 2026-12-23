@@ -30,7 +30,16 @@ const mock=(overrides={})=>async url=>{
 
 test('bundled rules can be imported, persisted and resolved only for allowed HTTPS hosts',()=>{
   const rows=previewSources(JSON.stringify(picks),[]);
-  assert.ok(rows.length>=8);
+  const novels=rows.filter(row=>row.source?.legado.bookSourceGroup==='网络小说');
+  assert.deepEqual(novels.map(row=>new URL(row.source.url).hostname),
+    ['www.bqquge.org','www.sudugu.cc','www.biquge7.xyz','www.biquge8.xyz']);
+  for(const {source} of novels){
+    const host=new URL(source.url).hostname,fake={address:'198.19.1.2',family:4};
+    for(const url of ['http://'+host,'https://'+host+':8443','https://'+host+'.example']){
+      assert.throws(()=>selectResolvedAddress(new URL(url),[fake]),{code:'ERR_RESTRICTED_ADDRESS'});
+    }
+    assert.throws(()=>selectResolvedAddress(new URL(source.url),[fake,{address:'192.168.1.1',family:4}]),{code:'ERR_RESTRICTED_ADDRESS'});
+  }
   for(const {source} of rows){
     assert.deepEqual(normalizeLegado(source),source);
     const target=new URL(legadoRequest(source,'测试').url);

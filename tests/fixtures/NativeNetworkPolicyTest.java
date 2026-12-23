@@ -16,14 +16,16 @@ public class NativeNetworkPolicyTest {
     }
     public static void main(String[] args) throws Exception {
         InetAddress fake=InetAddress.getByName("198.18.0.46");
-        for(String host:new String[]{"www.sudugu.cc","sudugu.cc","www.bqquge.org","bqquge.org"})
+        for(String host:new String[]{"www.sudugu.cc","sudugu.cc","www.bqquge.org","bqquge.org","www.biquge7.xyz","www.biquge8.xyz"})
             SourceAddressPolicy.check(new URL("https://"+host+"/modules/article/search.php"),new InetAddress[]{fake});
-        for(String target:new String[]{"http://www.sudugu.cc/","https://sudugu.cc:80/","https://sudugu.cc.example/","https://198.18.0.46/"}){
+        for(String target:new String[]{"http://www.sudugu.cc/","https://sudugu.cc:80/","https://sudugu.cc.example/","https://198.18.0.46/",
+                "http://www.biquge7.xyz/","https://www.biquge8.xyz:8443/","https://www.biquge7.xyz.example/","https://biquge8.xyz/"}){
             try{SourceAddressPolicy.check(new URL(target),new InetAddress[]{fake});throw new AssertionError("Unexpected proxy target");}
             catch(IOException expected){}
         }
+        for(String host:new String[]{"www.sudugu.cc","www.biquge7.xyz","www.biquge8.xyz"})
         for(String local:new String[]{"127.0.0.1","10.1.2.3","192.168.0.1","::1","fc00::1"}){
-            try{SourceAddressPolicy.check(new URL("https://www.sudugu.cc/"),new InetAddress[]{fake,InetAddress.getByName(local)});
+            try{SourceAddressPolicy.check(new URL("https://"+host+"/"),new InetAddress[]{fake,InetAddress.getByName(local)});
                 throw new AssertionError("Mixed private DNS answer");}
             catch(IOException expected){}
         }
